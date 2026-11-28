@@ -52,6 +52,28 @@
 // Every flipped variable is pinned back to its light value here, under a
 // higher-specificity selector so order cannot undo it.
 html[data-theme='dark'] {
+  --vp-c-bg: #f7f6f3;
+  --vp-c-bg-alt: #efedea;
+  --vp-c-bg-soft: #efedea;
+  --vp-c-bg-elv: #ffffff;
+  --vp-nav-bg-color: #f7f6f3;
+  --vp-local-nav-bg-color: #f7f6f3;
+  --vp-sidebar-bg-color: #efedea;
+  --vp-c-text-1: #37352f;
+  --vp-c-text-2: rgba(55, 53, 47, 0.75);
+  --vp-c-text-3: rgba(55, 53, 47, 0.55);
+  --vp-c-border: #e9e7e4;
+  --vp-c-border-hard: #e9e7e4;
+  --vp-c-divider: #e9e7e4;
+  --vp-c-brand: #2eaadc;
+  --vp-c-brand-hover: #1f8cbd;
+  --vp-c-brand-bg: #2eaadc;
+  --vp-c-brand-soft: rgba(46, 170, 220, 0.1);
+  --vp-code-bg: #efedea;
+  --vp-code-block-bg: #efedea;
+  --vp-code-line-highlight-color: rgba(46, 170, 220, 0.1);
+  --vp-home-hero-name-color: #37352f;
+  --vp-home-hero-name-background: none;
   --code-c-bg: #efedea;
   --code-c-text: #24292e;
   --vp-c-black: #000;
