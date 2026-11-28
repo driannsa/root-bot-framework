@@ -5,6 +5,8 @@ import subprocess
 import urllib.parse
 import urllib.request
 
+from typing import Any
+
 from rootbot.models import Track
 
 URL_RE = re.compile(r"https?://[^\s\]\)>\"']+")
@@ -39,7 +41,7 @@ def youtube_id(url: str) -> str | None:
     return None
 
 
-def info_track(track: dict | None) -> Track | None:
+def info_track(track: dict[str, Any] | None) -> Track | None:
     info = (track or {}).get("info") or {}
     if not info.get("uri"):
         return None
@@ -84,7 +86,7 @@ class Lavalink:
     def available(self) -> bool:
         return bool(self.password())
 
-    def fetch(self, identifier: str) -> dict:
+    def fetch(self, identifier: str) -> dict[str, Any]:
         url = (
             self.base_url
             + "/v4/loadtracks?identifier="
@@ -95,7 +97,7 @@ class Lavalink:
             data = json.load(r)
         return data if isinstance(data, dict) else {}
 
-    def resolve(self, query: str) -> tuple[str | None, list]:
+    def resolve(self, query: str) -> tuple[str | None, list[Track]]:
         query = clean_query(query) or ""
         if youtube_id(query) or query.startswith("http"):
             identifier = query
@@ -117,7 +119,7 @@ class Lavalink:
             return "playlist", tracks
         return None, []
 
-    def search(self, query: str, limit: int = 5) -> list:
+    def search(self, query: str, limit: int = 5) -> list[Track]:
         kind, tracks = self.resolve(query)
         return tracks[:limit]
 
@@ -125,7 +127,7 @@ class Lavalink:
         kind, tracks = self.resolve(query)
         return tracks[0] if tracks else None
 
-    def open_stream(self, video_id: str) -> subprocess.Popen:
+    def open_stream(self, video_id: str) -> subprocess.Popen[bytes]:
         return subprocess.Popen(
             [
                 "curl",

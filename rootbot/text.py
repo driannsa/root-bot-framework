@@ -1,7 +1,7 @@
 DEFAULT_LIMIT = 2000
 
 
-def split_message(text: str, limit: int = DEFAULT_LIMIT) -> list:
+def split_message(text: str, limit: int = DEFAULT_LIMIT) -> list[str]:
     if limit < 1:
         raise ValueError("limit must be positive")
     if not text:

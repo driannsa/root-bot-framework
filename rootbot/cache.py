@@ -9,7 +9,7 @@ class EntityCache:
         if maxsize < 1:
             raise ValueError("maxsize must be positive")
         self.maxsize = maxsize
-        self._store: OrderedDict = OrderedDict()
+        self._store: OrderedDict[tuple[str, str], Any] = OrderedDict()
 
     def __len__(self) -> int:
         return len(self._store)

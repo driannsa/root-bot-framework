@@ -1,8 +1,12 @@
+from typing import Any
+
 from rootbot.client import RootApi
 from rootbot.models import Message
 
 
-def _as_message(raw: Message | dict, container_id: str, community_id: str) -> Message:
+def _as_message(
+    raw: Message | dict[str, Any], container_id: str, community_id: str
+) -> Message:
     if isinstance(raw, Message):
         msg = raw
     else:
@@ -13,11 +17,11 @@ def _as_message(raw: Message | dict, container_id: str, community_id: str) -> Me
 
 
 class ChatWatcher:
-    def __init__(self, api: RootApi, containers: dict, self_id: str | None):
+    def __init__(self, api: RootApi, containers: dict[str, str], self_id: str | None):
         self.api = api
         self.containers = dict(containers)
         self.self_id = self_id
-        self.seen: set = set()
+        self.seen: set[str] = set()
 
     def _fetch(self, container_id: str, limit: int = 20) -> list[Message]:
         community_id = self.containers[container_id]

@@ -15,10 +15,10 @@ class DictBridge:
     def get(self, key: str, default: Any = None) -> Any:
         return getattr(self, key, default)
 
-    def keys(self) -> list:
+    def keys(self) -> list[str]:
         return [f.name for f in fields(cast(Any, self))]
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         return {f.name: getattr(self, f.name) for f in fields(cast(Any, self))}
 
 
@@ -32,7 +32,7 @@ class Message(DictBridge):
     community_id: str | None = None
 
     @classmethod
-    def from_dict(cls, data: dict) -> Self:
+    def from_dict(cls, data: dict[str, Any]) -> Self:
         known = {f.name for f in fields(cls)}
         return cls(**{k: v for k, v in data.items() if k in known})
 
@@ -42,11 +42,11 @@ class Channel(DictBridge):
     id: str
     name: str | None = None
     type: int | None = None
-    members: list = field(default_factory=list)
+    members: list[str] = field(default_factory=list)
     community_id: str | None = None
 
     @classmethod
-    def from_dict(cls, data: dict) -> Self:
+    def from_dict(cls, data: dict[str, Any]) -> Self:
         known = {f.name for f in fields(cls)}
         return cls(**{k: v for k, v in data.items() if k in known})
 
@@ -58,7 +58,7 @@ class Community(DictBridge):
     default_channel_id: str | None = None
 
     @classmethod
-    def from_dict(cls, data: dict) -> Self:
+    def from_dict(cls, data: dict[str, Any]) -> Self:
         known = {f.name for f in fields(cls)}
         return cls(**{k: v for k, v in data.items() if k in known})
 
@@ -69,7 +69,7 @@ class User(DictBridge):
     name: str | None = None
 
     @classmethod
-    def from_dict(cls, data: dict) -> Self:
+    def from_dict(cls, data: dict[str, Any]) -> Self:
         known = {f.name for f in fields(cls)}
         return cls(**{k: v for k, v in data.items() if k in known})
 
@@ -86,7 +86,7 @@ class Member(DictBridge):
     user_id: str
     community_id: str | None = None
     name: str | None = None
-    roles: list = field(default_factory=list)
+    roles: list[Any] = field(default_factory=list)
 
 
 @dataclass
@@ -108,6 +108,6 @@ class Track(DictBridge):
     author: str | None = None
 
     @classmethod
-    def from_dict(cls, data: dict) -> Self:
+    def from_dict(cls, data: dict[str, Any]) -> Self:
         known = {f.name for f in fields(cls)}
         return cls(**{k: v for k, v in data.items() if k in known})

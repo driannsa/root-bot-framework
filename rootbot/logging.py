@@ -3,7 +3,7 @@ import re
 import sys
 
 _BEARER_RE = re.compile(r"Bearer\s+[A-Za-z0-9._\-+/=]+")
-_SECRETS: list = []
+_SECRETS: list[str] = []
 _configured = False
 
 

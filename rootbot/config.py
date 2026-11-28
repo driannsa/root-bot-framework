@@ -1,6 +1,7 @@
 import json
 import os
 from dataclasses import dataclass, field
+from typing import Any
 
 from rootbot.errors import ConfigError, TokenMissingError
 
@@ -16,7 +17,7 @@ class BotConfig:
     prefix: str = "!"
     community_id: str | None = None
     container_id: str | None = None
-    communities: list = field(default_factory=list)
+    communities: list[Any] = field(default_factory=list)
     error_reply: str | None = None
     poll_seconds: float = 2.0
     rescan_seconds: float = 60.0
@@ -24,7 +25,7 @@ class BotConfig:
     auto_help: bool = True
     message_limit: int = 2000
     cooldown_reply: str | None = None
-    extra: dict = field(default_factory=dict)
+    extra: dict[str, Any] = field(default_factory=dict)
 
     def validate(self) -> None:
         if not isinstance(self.prefix, str) or not self.prefix:
@@ -50,7 +51,7 @@ def parse_dotenv(path: str | None) -> dict[str, str]:
     return values
 
 
-def dotenv_candidates() -> list:
+def dotenv_candidates() -> list[str]:
     out = []
     if os.environ.get("ROOTBOT_ENV"):
         out.append(os.environ["ROOTBOT_ENV"])

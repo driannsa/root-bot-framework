@@ -4,7 +4,7 @@ from rootbot.models import Channel, Community, Message, VoiceMember
 class FakeClock:
     def __init__(self, start: float = 1000.0):
         self.moment = start
-        self.sleeps: list = []
+        self.sleeps: list[float] = []
 
     def __call__(self) -> float:
         return self.moment
@@ -21,20 +21,20 @@ class FakeRootApi:
     def __init__(
         self,
         self_id: str = "bot-user",
-        communities: list | None = None,
-        channels: dict | None = None,
-        messages: dict | None = None,
-        presence: dict | None = None,
+        communities: list[Community] | None = None,
+        channels: dict[str, list[Channel]] | None = None,
+        messages: dict[str | None, list[Message]] | None = None,
+        presence: dict[tuple[str, str], list[VoiceMember]] | None = None,
     ):
         self._self_id = self_id
         self._communities = list(communities or [])
         self._channels = dict(channels or {})
         self._messages = {cid: list(msgs) for cid, msgs in (messages or {}).items()}
         self._presence = dict(presence or {})
-        self.sent: list = []
-        self.edited: list = []
-        self.pinned: list = []
-        self.deleted: list = []
+        self.sent: list[tuple[str, str, str]] = []
+        self.edited: list[tuple[str, str, str]] = []
+        self.pinned: list[tuple[str, str]] = []
+        self.deleted: list[tuple[str, str, str]] = []
         self._counter = 0
 
     def _next_id(self) -> str:
@@ -47,15 +47,15 @@ class FakeRootApi:
     def get_self(self) -> bytes:
         return b""
 
-    def list_communities(self) -> list:
+    def list_communities(self) -> list[Community]:
         return list(self._communities)
 
-    def list_channels(self, community_id: str) -> list:
+    def list_channels(self, community_id: str) -> list[Channel]:
         return list(self._channels.get(community_id, []))
 
     def list_messages(
         self, container_id: str, community_id: str, limit: int = 20
-    ) -> list:
+    ) -> list[Message]:
         return list(self._messages.get(container_id, []))[:limit]
 
     def add_message(self, message: Message) -> None:
@@ -93,19 +93,25 @@ class FakeRootApi:
         self.pinned.append((container_id, message_id))
         return True
 
-    def list_pins(self, container_id: str, community_id: str) -> list:
+    def list_pins(self, container_id: str, community_id: str) -> list[Message]:
         return []
 
-    def webrtc_presence(self, community_id: str, container_id: str) -> list:
+    def webrtc_presence(
+        self, community_id: str, container_id: str
+    ) -> list[VoiceMember]:
         return list(self._presence.get((community_id, container_id), []))
 
-    def webrtc_members(self, community_id: str, container_id: str) -> list:
+    def webrtc_members(self, community_id: str, container_id: str) -> list[str]:
         return [m.user_id for m in self.webrtc_presence(community_id, container_id)]
 
-    def set_presence(self, community_id: str, container_id: str, members: list) -> None:
+    def set_presence(
+        self, community_id: str, container_id: str, members: list[VoiceMember]
+    ) -> None:
         self._presence[(community_id, container_id)] = list(members)
 
-    def session_create(self, community_id: str, container_id: str) -> tuple:
+    def session_create(
+        self, community_id: str, container_id: str
+    ) -> tuple[int | None, str, str]:
         return 2, "wss://fake.invalid", "fake-jwt"
 
 

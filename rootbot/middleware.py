@@ -38,7 +38,7 @@ def rate_limit_middleware(
     reply: str | None = None,
 ) -> Middleware:
     now = clock or time.monotonic
-    buckets: dict = {}
+    buckets: dict[tuple[str, str], deque[float]] = {}
 
     async def middleware(ctx: "Context", nxt: NextFn) -> object:
         key = (ctx.command, ctx.author_id)

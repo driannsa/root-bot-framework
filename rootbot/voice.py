@@ -39,8 +39,8 @@ class Player:
         self.source = rtc.AudioSource(SAMPLE_RATE, CHANNELS)
         self.url = url
         self.jwt = jwt
-        self.proc: subprocess.Popen | None = None
-        self.feed: subprocess.Popen | None = None
+        self.proc: subprocess.Popen[bytes] | None = None
+        self.feed: subprocess.Popen[bytes] | None = None
         self.task = None
         self.gain: float = 1.0
         self.paused: bool = False
@@ -86,7 +86,7 @@ class Player:
             elapsed -= time.monotonic() - self.pause_began
         return max(0.0, elapsed)
 
-    async def play_process(self, proc: subprocess.Popen) -> None:
+    async def play_process(self, proc: subprocess.Popen[bytes]) -> None:
         self.proc = proc
         self.paused = False
         self.pause_began = None
@@ -121,7 +121,7 @@ class Player:
             self.paused = False
             self.pause_began = None
 
-    def to_pcm(self, source_stdout: Any, seek: float = 0) -> subprocess.Popen:
+    def to_pcm(self, source_stdout: Any, seek: float = 0) -> subprocess.Popen[bytes]:
         args = ["ffmpeg", "-i", "pipe:0"]
         if seek and seek > 0:
             args += ["-ss", f"{seek:.2f}"]
@@ -134,12 +134,12 @@ class Player:
         )
 
     def stream_feed(
-        self, feed_proc: subprocess.Popen, seek: float = 0
-    ) -> subprocess.Popen:
+        self, feed_proc: subprocess.Popen[bytes], seek: float = 0
+    ) -> subprocess.Popen[bytes]:
         self.feed = feed_proc
         return self.to_pcm(feed_proc.stdout, seek=seek)
 
-    def stream_ytdlp(self, url: str, seek: float = 0) -> subprocess.Popen:
+    def stream_ytdlp(self, url: str, seek: float = 0) -> subprocess.Popen[bytes]:
         ytdlp_bin = os.path.join(os.path.dirname(sys.executable), "yt-dlp")
         if not os.path.exists(ytdlp_bin):
             ytdlp_bin = "yt-dlp"

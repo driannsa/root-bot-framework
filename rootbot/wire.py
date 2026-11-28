@@ -36,8 +36,8 @@ def guid_message(guid: str) -> bytes:
     return field_fixed64(1, hi) + field_fixed64(2, lo)
 
 
-def parse(buf: bytes) -> list:
-    out: list = []
+def parse(buf: bytes) -> list[tuple[int, int | bytes]]:
+    out: list[tuple[int, int | bytes]] = []
     i = 0
     while i < len(buf):
         t = 0
@@ -84,7 +84,7 @@ def parse(buf: bytes) -> list:
     return out
 
 
-def try_parse(buf: bytes) -> list | None:
+def try_parse(buf: bytes) -> list[tuple[int, int | bytes]] | None:
     try:
         out = parse(buf)
     except Exception:

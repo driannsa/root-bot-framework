@@ -36,7 +36,7 @@ class Command:
     brief: str = ""
     usage: str = ""
     cooldown: float = 0.0
-    aliases: tuple = ()
+    aliases: tuple[str, ...] = ()
     owner_only: bool = False
 
 
@@ -98,15 +98,17 @@ class Bot:
         self.watcher: ChatWatcher | None = None
         self.self_id: str | None = None
         self.self_name: str | None = None
-        self.communities: dict = {}
-        self.commands: dict = {}
-        self._middleware: list = []
-        self._events: dict = {name: [] for name in EVENTS}
-        self._before: list = []
-        self._after: list = []
+        self.communities: dict[str, dict[str, Any]] = {}
+        self.commands: dict[str, Command] = {}
+        self._middleware: list[Middleware] = []
+        self._events: dict[str, list[Callable[..., Awaitable[Any]]]] = {
+            name: [] for name in EVENTS
+        }
+        self._before: list[HookFn] = []
+        self._after: list[HookFn] = []
         self._cooldowns: dict[tuple[str, str], float] = {}
         self._clock: Callable[[], float] = clock or time.monotonic
-        self._presence: dict = {}
+        self._presence: dict[tuple[str, str, str], Any] = {}
         self._presence_primed = False
         self.cache = EntityCache()
         self.running = False
@@ -125,14 +127,14 @@ class Bot:
 
     def command(
         self,
-        name: str | Callable | None = None,
+        name: str | Callable[..., Any] | None = None,
         *,
         brief: str = "",
         usage: str = "",
         cooldown: float = 0.0,
-        aliases: tuple = (),
+        aliases: tuple[str, ...] = (),
         owner_only: bool = False,
-    ) -> Callable:
+    ) -> Callable[..., Any]:
         if callable(name):
             fn = name
             self._register_command(fn.__name__, fn, "", "", 0.0, (), False)
@@ -154,7 +156,7 @@ class Bot:
         brief: str,
         usage: str,
         cooldown: float,
-        aliases: tuple,
+        aliases: tuple[str, ...],
         owner_only: bool,
     ) -> None:
         cmd = Command(
@@ -170,7 +172,12 @@ class Bot:
         for alias in aliases:
             self.commands[alias] = cmd
 
-    def event(self, fn: Callable | None = None, *, name: str | None = None) -> Callable:
+    def event(
+        self,
+        fn: Callable[..., Awaitable[Any]] | None = None,
+        *,
+        name: str | None = None,
+    ) -> Callable[..., Any]:
         if fn is None:
             return lambda f: self.event(f, name=name)
         event_name = name or fn.__name__
@@ -179,7 +186,7 @@ class Bot:
         self._events[event_name].append(fn)
         return fn
 
-    def on(self, event_name: str) -> Callable:
+    def on(self, event_name: str) -> Callable[..., Any]:
         return self.event(name=event_name)
 
     def before_dispatch(self, fn: HookFn) -> HookFn:
@@ -221,7 +228,7 @@ class Bot:
 
         self._register_command("help", _help, "Show this help", "", 0.0, (), False)
 
-    def get_self(self) -> tuple:
+    def get_self(self) -> tuple[str | None, str | None]:
         try:
             self.api.get_self()
         except Exception:
@@ -294,7 +301,7 @@ class Bot:
         for middleware in reversed(self._middleware):
 
             async def step(
-                middleware: Middleware = middleware, nxt: Callable = nxt
+                middleware: Middleware = middleware, nxt: Callable[..., Any] = nxt
             ) -> Any:
                 return await middleware(ctx, nxt)
 
@@ -364,14 +371,14 @@ class Bot:
                 log.info(f"serve: hook error: {e!r}")
         return True
 
-    def discover(self) -> tuple:
-        found: list = []
+    def discover(self) -> tuple[dict[str, dict[str, Any]], str]:
+        found: list[Any] = []
         try:
             found = self.api.list_communities()
         except Exception as e:
             log.info(f"serve: ListMine error: {e!r}")
         source = "api"
-        entries: list = []
+        entries: list[tuple[Any, Any]] = []
         if found:
             entries = [
                 (comm["id"], comm.get("name"))
@@ -389,7 +396,7 @@ class Bot:
                     entries.append((entry.get("id"), entry.get("name")))
                 else:
                     entries.append((entry, None))
-        communities: dict = {}
+        communities: dict[str, dict[str, Any]] = {}
         for cid, name in entries:
             if not cid:
                 continue
@@ -416,7 +423,7 @@ class Bot:
                 )
         return communities, source
 
-    def container_map(self) -> dict:
+    def container_map(self) -> dict[str, str]:
         mapping = {}
         for cid, info in self.communities.items():
             for channel in info.get("channels", []):
@@ -450,8 +457,8 @@ class Bot:
                         f"serve: watch container {cid} ({names.get(cid)}) [{comm_name}] primed {primed}"
                     )
 
-    async def poll_presence_once(self) -> list:
-        events = []
+    async def poll_presence_once(self) -> list[tuple[str, Any]]:
+        events: list[tuple[str, Any]] = []
         primed = self._presence_primed
         current = {}
         for cid, info in self.communities.items():
