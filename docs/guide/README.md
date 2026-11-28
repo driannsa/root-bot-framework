@@ -1,5 +1,5 @@
 ---
-title: "Getting Started — RootBot Framework"
+title: "Getting Started: RootBot Framework"
 description: "Set up RootBot step by step: capture a Root session token, configure the bot, run the Lavalink sidecar for YouTube audio, and deploy to a Linux VPS."
 ---
 
@@ -13,9 +13,9 @@ sidecar that fetches YouTube audio, and deployment to a Linux VPS.
 
 | You need | Why |
 | --- | --- |
-| A Root **alt account** | The bot *is* this account. Throwaway, nothing paid attached — Root's ToS ban automated use, so ban risk is real. Never your main. See [Limits](/guide/limits). |
+| A Root **alt account** | The bot *is* this account. Throwaway, nothing paid attached, Root's ToS ban automated use, so ban risk is real. Never your main. See [Limits](/guide/limits). |
 | A Windows PC with the Root client | Only for the one-time token capture, signed in as the alt. |
-| A Linux VPS (Ubuntu) | Runs the bot and Lavalink. Python 3.11+, ffmpeg, Java 17+, curl (the deploy script installs what is missing). Direct internet egress — LiveKit media does not survive a proxied-only sandbox. |
+| A Linux VPS (Ubuntu) | Runs the bot and Lavalink. Python 3.11+, ffmpeg, Java 17+, curl (the deploy script installs what is missing). Direct internet egress, LiveKit media does not survive a proxied-only sandbox. |
 | A **burner Google account** | For the Lavalink YouTube OAuth step. Never your main Google account; Google may terminate accounts used this way. |
 
 ## The setup flow
@@ -23,7 +23,7 @@ sidecar that fetches YouTube audio, and deployment to a Linux VPS.
 ### 1. Capture the Bearer token
 
 The bot logs in with the alt's session Bearer token, lifted from the real
-client's own traffic — the same trick as Discord token login. Root's API
+client's own traffic, the same trick as Discord token login. Root's API
 traffic ignores the Windows system proxy, so the capture uses Proxifier +
 mitmproxy.
 
@@ -41,7 +41,7 @@ cp config.example.json examples/musicbot/config.json
 ```
 
 Set `ROOT_TOKEN` in `.env`. The ids in `config.json` are only a fallback
-seed — at startup the bot discovers the alt's communities automatically
+seed, at startup the bot discovers the alt's communities automatically
 via the API, so the example's all-zero ids work until discovery runs.
 
 → [Configuration](/guide/configuration) for every setting.
@@ -88,10 +88,10 @@ bash examples/musicbot/serve.sh   # loads .env, runs the bot in foreground
   `discovery=api` means ListMine found the alt's communities; `config`
   means it fell back to `config.json`.
 - The alt must be a **member** of a community for the bot to see it. If a
-  community is missing, invite/add the alt there — the bot rescans every
+  community is missing, invite/add the alt there, the bot rescans every
   60 seconds and picks it up without a restart.
 - In chat, `!ping` answers `pong`. Sit in a voice channel and
-  `!play <song name>` — the bot joins *your* channel and plays.
+  `!play <song name>`, the bot joins *your* channel and plays.
 
 ## Tests
 

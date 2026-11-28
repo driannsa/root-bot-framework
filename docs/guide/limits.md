@@ -1,5 +1,5 @@
 ---
-title: "Limits and Risks — RootBot"
+title: "Limits and Risks: RootBot"
 description: "The honest limits of running a Root user account as a bot: Terms of Use and ban risk, unknown token lifetime, plain-text chat only, and one global queue."
 ---
 
@@ -14,7 +14,7 @@ Root's Terms of Use prohibit both reverse engineering the service and
 robot/spider/automated use. A bot-user account is a self-bot equivalent
 and can be banned. Consequences and mitigations:
 
-- Use a **throwaway alt account only**, with nothing paid attached — no
+- Use a **throwaway alt account only**, with nothing paid attached, no
   Cores, no purchases, nothing you would miss.
 - Never run the framework on your main account.
 - Ban risk is real and permanent; treat the account as disposable.
@@ -25,8 +25,8 @@ and can be banned. Consequences and mitigations:
   token is the alt's captured session credential; its lifetime is
   **unknown** (the first captured token survived several hours of
   continuous use).
-- Anything that ends the session — logout, password change, "log out
-  all devices" — kills the bot until you recapture.
+- Anything that ends the session, logout, password change, "log out
+  all devices", kills the bot until you recapture.
 - Whoever holds the token holds the account session. Keep `.env` mode
   `600`, never commit it, never share it.
 
@@ -34,7 +34,7 @@ and can be banned. Consequences and mitigations:
 
 - A user account **cannot send real embeds**. Rich message payloads are
   an App-platform feature. The music bot formats **embed-style text
-  cards** instead (title, unicode progress bar, queue) — readable, but
+  cards** instead (title, unicode progress bar, queue), readable, but
   plain text.
 - There is **no realtime chat subscription** for API callers; realtime
   delivery rides the client's hub socket. The framework **polls** List
@@ -67,5 +67,5 @@ and can be banned. Consequences and mitigations:
 The client studied is **0.9.167**. Every field number in the library was
 mapped from that client's shipped protocol definitions; a Root update
 can renumber fields or change flows, and the bot will need re-mapping.
-Pin your expectations accordingly — and when something breaks after a
+Pin your expectations accordingly, and when something breaks after a
 Root update, suspect the mapping before the code.

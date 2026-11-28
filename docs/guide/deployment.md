@@ -1,5 +1,5 @@
 ---
-title: "Deployment — RootBot Framework"
+title: "Deployment: RootBot Framework"
 description: "Deploy the RootBot music bot to a fresh Ubuntu VPS with deploy.sh: code, Python venv, Lavalink, and systemd units for both services."
 ---
 
@@ -26,7 +26,7 @@ bash deploy/deploy.sh root@your-vps [remote_dir] [lavalink_dir]
 What it does, in order:
 
 1. **Ships the code** as a tar stream over SSH. Excluded: `.venv`,
-   `__pycache__`, `.env`, `config.json`, `serve.log`, `.git` — your local
+   `__pycache__`, `.env`, `config.json`, `serve.log`, `.git`, your local
    secrets never travel.
 2. **Installs system packages** that are missing: `python3` (+ venv),
    `ffmpeg`, `curl`, and OpenJDK 17 headless for Lavalink.
@@ -37,13 +37,13 @@ What it does, in order:
 5. **Sets up Lavalink**: downloads the 4.2.2 jar if missing, installs the
    `application.yml` template if missing, and warns if the
    youtube-source plugin jar is not in `plugins/` (it must be built from
-   source — see [Lavalink](/guide/lavalink)).
+   source, see [Lavalink](/guide/lavalink)).
 6. **Installs the systemd units**, rewriting the `/opt/rootbot` and
    `/opt/lavalink` paths to your chosen directories, and enables both.
-7. **Starts Lavalink** — unless port 2333 is already in use by a
+7. **Starts Lavalink**, unless port 2333 is already in use by a
    non-systemd process, in which case it leaves that process alone and
    the unit takes over once it stops.
-8. **Starts the bot** — only if `.env` already existed with a token. On a
+8. **Starts the bot**, only if `.env` already existed with a token. On a
    first deploy it stops and tells you to fill in `ROOT_TOKEN` first:
 
    ```bash
@@ -55,7 +55,7 @@ What it does, in order:
 Both units live in `deploy/systemd/` and are installed to
 `/etc/systemd/system/`.
 
-**`rootbot-musicbot.service`** — runs the bot:
+**`rootbot-musicbot.service`**, runs the bot:
 
 - `WorkingDirectory=<remote_dir>`, `EnvironmentFile=<remote_dir>/.env`
 - `ExecStart=<remote_dir>/.venv/bin/python -m examples.musicbot.musicbot serve`
@@ -63,7 +63,7 @@ Both units live in `deploy/systemd/` and are installed to
   (5 s backoff)
 - stdout/stderr append to `<remote_dir>/serve.log`
 
-**`lavalink.service`** — runs the sidecar:
+**`lavalink.service`**, runs the sidecar:
 
 - `WorkingDirectory=<lavalink_dir>`
 - `ExecStart=/usr/bin/java -jar <lavalink_dir>/Lavalink.jar`
@@ -103,7 +103,7 @@ re-installs the units, and restarts the bot.
 
 ## Rollback
 
-There is no automated rollback — deploy overwrites the remote directory
+There is no automated rollback, deploy overwrites the remote directory
 in place. If an update matters, snapshot first:
 
 ```bash

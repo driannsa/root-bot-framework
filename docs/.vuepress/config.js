@@ -60,7 +60,7 @@ export default defineUserConfig({
   userStyle: '.vuepress/styles/index.scss',
   title: 'RootBot Framework',
   description:
-    'A framework for building bots for Root: run a normal user account headlessly as a bot — Bearer-token grpc-web auth, polled chat commands, LiveKit voice — with a full music bot included as the reference example.',
+    'A framework for building bots for Root on a normal user account: Bearer-token grpc-web auth, polled chat commands, LiveKit voice, and a full music bot as the reference example.',
   base: BASE,
 
   head: [
@@ -124,7 +124,7 @@ export default defineUserConfig({
     ],
 
     // theme-default rc.142 sidebar format: groups take `items`, and every
-    // item must be an object — plain string paths crash its addBase().
+    // item must be an object, plain string paths crash its addBase().
     sidebar: {
       '/guide/': [
         {

@@ -1,5 +1,5 @@
 ---
-title: "Music Bot Commands — RootBot"
+title: "Music Bot Commands: RootBot"
 description: "Every command of the reference Root music bot: play, queue, search picker, playlists, smart shuffle, autoplay, loop modes, follow-me voice joins and the dashboard."
 ---
 
@@ -49,7 +49,7 @@ bot replies in the same channel. While the bot is playing, see the
   ```
 
   Reply with a bare digit (`1`–`5`). The pick is bound to **you, in that
-  channel, for 60 seconds** — other people's digits are ignored, and an
+  channel, for 60 seconds**, other people's digits are ignored, and an
   expired pick is silently dropped. A search with exactly one result
   skips the picker and queues it directly.
 - Playback starts only after the [follow-me](#follow-me) check finds you
@@ -65,8 +65,8 @@ queues nothing.
 
 ## The in-voice gate
 
-While the bot is in a voice channel, it only accepts commands — picker
-digit replies included — from **members of that channel**. Anyone else
+While the bot is in a voice channel, it only accepts commands, picker
+digit replies included, from **members of that channel**. Anyone else
 gets "Join my voice channel to control the bot." When the bot is not in
 voice, commands are accepted from anyone (that's how `!play` itself can
 work). If the presence check errors, the gate fails open.
@@ -82,8 +82,8 @@ Queues of one or two tracks pass through unharmed. The bot confirms with
 
 ## Autoplay
 
-With autoplay **on**, whenever playback would otherwise end — the queue
-empties after a natural finish or a skip-to-empty — the bot refills from
+With autoplay **on**, whenever playback would otherwise end, the queue
+empties after a natural finish or a skip-to-empty, the bot refills from
 the **YouTube Mix** (`RD…` radio playlist) of the last played track:
 
 - Up to **5** tracks are enqueued at a time; as they drain, it refills
@@ -93,7 +93,7 @@ the **YouTube Mix** (`RD…` radio playlist) of the last played track:
 - It announces `Autoplay: queued related tracks`. If nothing survives
   the filter (or the last track has no YouTube id, or the mix fails to
   load), it announces `Autoplay: no related tracks found.` once and
-  playback ends normally — no retry loop.
+  playback ends normally, no retry loop.
 - `!stop` hard-suppresses autoplay. Loop modes never trigger it, because
   the queue never truly empties.
 
@@ -112,7 +112,7 @@ Feel The Heat - SEGA Bass Fishing Music (HD)
 ```
 
 The progress bar is 10 cells, filled in proportion to elapsed/duration.
-`!queue` uses a `📜 Queue — N tracks` header, a `▶` line for the current
+`!queue` uses a `📜 Queue, N tracks` header, a `▶` line for the current
 track, and numbered entries with durations.
 
 ## Idle auto-leave

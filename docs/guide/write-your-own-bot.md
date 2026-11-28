@@ -1,11 +1,11 @@
 ---
-title: "Write Your Own Bot — RootBot Framework tutorial"
+title: "Write Your Own Bot: RootBot Framework tutorial"
 description: "From a captured token to a running bot in a few lines: the echobot walkthrough, then commands with converters and cooldowns, events, middleware, the modbot, and testing with the framework's fakes."
 ---
 
 # Write Your Own Bot
 
-The framework is not a music-bot kit — the music bot is just the
+The framework is not a music-bot kit, the music bot is just the
 biggest example. This tutorial goes from nothing to a running bot,
 then extends it. Everything here is plain text chat: no voice, no
 Lavalink.
@@ -15,7 +15,7 @@ Lavalink.
 A Root bot is a normal user account driven headlessly, authenticated
 by its Bearer token. Use a **throwaway alt account** (Root's terms ban
 automated use; never your main). Capture the token once by following
-[Token Capture](./token-capture) — about two minutes with Proxifier +
+[Token Capture](./token-capture), about two minutes with Proxifier +
 mitmproxy.
 
 Put it in a `.env` file in your working directory, or export it:
@@ -64,7 +64,7 @@ python3 -m examples.echobot.echobot
 ```
 
 `Bot()` finds the token (environment, then `.env`), discovers every
-community the account belongs to — no ids to configure — primes the
+community the account belongs to, no ids to configure, primes the
 message history so old messages never replay as commands, and starts
 polling. Type `!ping` in any channel the alt can see: `pong`.
 
@@ -87,7 +87,7 @@ catches the `ConversionError` and replies `Invalid argument: …`.
 Aliases work too: `@bot.command("remind", aliases=("r",))`.
 
 Restrict a command to yourself with `owner_only=True` and
-`ROOTBOT_OWNER_ID=<your user id>` in the environment — with no owner
+`ROOTBOT_OWNER_ID=<your user id>` in the environment, with no owner
 configured, owner-only commands refuse everyone.
 
 ## 4. Events and middleware
@@ -124,7 +124,7 @@ bot.use(rate_limit_middleware(limit=5, per_seconds=60))
 warns the author, and adds an owner-only `!delete <message id>` built
 on the client's `delete_message`. One honesty note: delete is
 implemented from the mapped `MessageGrpcService/Delete` schema and
-has **not yet been live-verified** — test it on your alt first.
+has **not yet been live-verified**, test it on your alt first.
 
 ## 6. Test without a server
 

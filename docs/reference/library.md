@@ -1,11 +1,11 @@
 ---
-title: "Library Reference — rootbot"
-description: "The rootbot Python library module by module: the Bot skeleton, typed models, errors, config, client, chat, middleware, converters, cache, testing helpers, wire, voice and music — the public API every bot is built on."
+title: "Library Reference: rootbot"
+description: "The rootbot Python library module by module: the Bot skeleton, typed models, errors, config, client, chat, middleware, converters, cache, testing helpers, wire, voice and music, the public API every bot is built on."
 ---
 
 # Library Reference
 
-The `rootbot` package is the reusable library — the framework core
+The `rootbot` package is the reusable library, the framework core
 (`bot`), the platform adapter (`wire`, `client`, `chat`) and the
 optional integrations (`voice`, `music`). The examples in `examples/`
 are built only on what is documented here. All modules use the standard
@@ -14,7 +14,7 @@ library except `voice.py`, which uses the LiveKit Python SDK
 
 ## `rootbot.bot`
 
-`Bot` — the framework core. It owns the API client, multi-community
+`Bot`, the framework core. It owns the API client, multi-community
 discovery (ListMine, with a config fallback) and the polling loop, and
 is deliberately **voice-free**: voice lives in `rootbot.voice` and is
 used only by the music example.
@@ -27,8 +27,8 @@ bot = Bot()   # token from ROOT_TOKEN or .env; or Bot(token=..., config=...)
 
 | Member | Behaviour |
 | --- | --- |
-| `@bot.command(name=None, brief="", usage="", cooldown=0.0, aliases=(), owner_only=False)` | Register an async command handler. The handler receives a `Context`. `cooldown` is per-user seconds (0 = none); `owner_only` restricts the command to `BotConfig.owner_id`. A built-in `help` command is auto-registered at startup when `auto_help` is on and no `help` command exists — it is generated from the registered commands' names, briefs and usages. |
-| `@bot.event` / `@bot.on(name)` | Register an event handler: `on_ready(bot)`, `on_message(message)`, `on_voice_join(member)` / `on_voice_leave(member)` (presence diffing over `WebRtcGrpcService/List` — polling-based, best-effort, only polled when a handler is registered), `on_tick(bot)` (each loop iteration), `on_shutdown(bot)`. |
+| `@bot.command(name=None, brief="", usage="", cooldown=0.0, aliases=(), owner_only=False)` | Register an async command handler. The handler receives a `Context`. `cooldown` is per-user seconds (0 = none); `owner_only` restricts the command to `BotConfig.owner_id`. A built-in `help` command is auto-registered at startup when `auto_help` is on and no `help` command exists, it is generated from the registered commands' names, briefs and usages. |
+| `@bot.event` / `@bot.on(name)` | Register an event handler: `on_ready(bot)`, `on_message(message)`, `on_voice_join(member)` / `on_voice_leave(member)` (presence diffing over `WebRtcGrpcService/List`, polling-based, best-effort, only polled when a handler is registered), `on_tick(bot)` (each loop iteration), `on_shutdown(bot)`. |
 | `bot.before_dispatch(fn)` / `bot.after_dispatch(fn)` | Hooks around command dispatch. A before-hook returning `False` vetoes the command. |
 | `bot.use(middleware)` | Append a middleware to the dispatch pipeline (see `rootbot.middleware`). Middleware compose in registration order around the handler. |
 | `bot.run()` / `await bot.start()` / `bot.stop()` | Blocking run (asyncio), async start, graceful stop. The loop polls all watched containers, dispatches fresh messages, rescans communities every `rescan_seconds`, and survives handler and poll errors (both are logged, never fatal). |
@@ -61,7 +61,7 @@ adds fields does not crash the bot.
 
 ## `rootbot.errors`
 
-`RootBotError` is the base. `AuthError` (HTTP 401/403 — token dead),
+`RootBotError` is the base. `AuthError` (HTTP 401/403, token dead),
 `APIError` (carries `status`, `service`, `method`), `NotFoundError`
 (HTTP 404), `ConfigError`, `TokenMissingError` (a `ConfigError` with a
 hint on where to put the token), `ConversionError` (bad command
@@ -91,7 +91,7 @@ that names the expected form.
 
 ## `rootbot.middleware`
 
-A middleware is `async def mw(ctx, nxt)` — call `await nxt()` to run
+A middleware is `async def mw(ctx, nxt)`, call `await nxt()` to run
 the rest of the pipeline (and ultimately the handler), or return
 without calling it to veto the command. Built in:
 `logging_middleware()` (logs command start/done/raised through the
@@ -101,17 +101,17 @@ is injectable so tests never sleep).
 
 ## `rootbot.cache`
 
-`EntityCache(maxsize=1024)` — a bounded LRU cache keyed by
+`EntityCache(maxsize=1024)`, a bounded LRU cache keyed by
 (kind, id), with typed helpers `put_user/get_user`,
 `put_channel/get_channel`, `put_community/get_community`,
 `put_member/get_member`, plus `discard`, `clear` and `len()`.
 
 ## `rootbot.text`
 
-`split_message(text, limit=2000)` — split a long reply into chunks of
+`split_message(text, limit=2000)`, split a long reply into chunks of
 at most `limit` chars, preferring newline breaks, then spaces, then a
-hard cut. The framework sends **plain text only** — it never generates
-mention markup — and `Bot.say` applies this splitting automatically.
+hard cut. The framework sends **plain text only**, it never generates
+mention markup, and `Bot.say` applies this splitting automatically.
 
 ## `rootbot.logging`
 
@@ -157,7 +157,7 @@ little-endian storage of the big-endian u64 of that GUID half.
 
 ## `rootbot.client`
 
-`RootApi` — authenticated calls to `https://api.rootapp.com`.
+`RootApi`, authenticated calls to `https://api.rootapp.com`.
 
 ```python
 from rootbot.client import RootApi
@@ -167,12 +167,12 @@ api = RootApi(token)   # token: the account's Bearer token, no "Bearer " prefix
 
 | Method | Behaviour |
 | --- | --- |
-| `call(service, method, payload)` | POST `root.<service>/<method>` with the grpc-web-framed payload and the Bearer header (30 s timeout); returns the deframed response body (`bytes`). Transient failures (HTTP 429/500/502/503/504 and connection errors) are retried with exponential backoff + jitter — `RootApi(token, retry=RetryPolicy(max_attempts=3, base_delay=0.5, max_delay=8.0), sleep=…, rand=…)`; sleep and rand are injectable for tests. HTTP 401/403 raise `AuthError` immediately, 404 raises `NotFoundError`, other HTTP errors raise `APIError` after the attempts run out. |
+| `call(service, method, payload)` | POST `root.<service>/<method>` with the grpc-web-framed payload and the Bearer header (30 s timeout); returns the deframed response body (`bytes`). Transient failures (HTTP 429/500/502/503/504 and connection errors) are retried with exponential backoff + jitter, `RootApi(token, retry=RetryPolicy(max_attempts=3, base_delay=0.5, max_delay=8.0), sleep=…, rand=…)`; sleep and rand are injectable for tests. HTTP 401/403 raise `AuthError` immediately, 404 raises `NotFoundError`, other HTTP errors raise `APIError` after the attempts run out. |
 | `get_self()` | `UserGrpcService/GetSelf` with an empty payload → raw response. |
 | `self_id()` | The account's own user id (GUID string), parsed from `GetSelf` field 10, or `None`. |
 | `list_communities()` | `CommunityGrpcService/ListMine` (empty request) → list of `Community` models for every community the account belongs to. |
 | `list_channels(community_id)` | `CommunityGrpcService/GetExtended` → list of `Channel` models. `type` is 1 (text) or 4 (voice); `members` is the list of user ids currently in the channel's voice (from `webrtc_members`), empty for text channels. |
-| `webrtc_members(community_id, container_id)` | `WebRtcGrpcService/List` — read-only presence: user ids currently in that voice channel. No join required. |
+| `webrtc_members(community_id, container_id)` | `WebRtcGrpcService/List`, read-only presence: user ids currently in that voice channel. No join required. |
 | `webrtc_presence(community_id, container_id)` | Same endpoint → list of `VoiceMember` models (mute/deafen/video/screen flags included). |
 | `list_messages(container_id, community_id, limit=20)` | `v2.MessageGrpcService/List`, newest first. `limit` must be 10–50 (server validator). Returns `Message` models; `user_name` is only set when the author appears in the response's reference maps (mentions), otherwise `None`. |
 | `send_message(container_id, community_id, text)` | `v2.MessageGrpcService/Create` (context field omitted, content as `StringValue`) → the new message's id, or `None`. |
@@ -184,7 +184,7 @@ api = RootApi(token)   # token: the account's Bearer token, no "Bearer " prefix
 
 ## `rootbot.chat`
 
-`ChatWatcher` — polling reader over a set of containers.
+`ChatWatcher`, polling reader over a set of containers.
 
 ```python
 from rootbot.chat import ChatWatcher
@@ -206,7 +206,7 @@ watcher = ChatWatcher(api, containers, self_id)
 
 ## `rootbot.voice`
 
-`Player` — one LiveKit room connection publishing one audio track.
+`Player`, one LiveKit room connection publishing one audio track.
 Audio format throughout: **48 kHz, mono, s16le PCM, 20 ms frames**
 (960 samples). Module constants: `SAMPLE_RATE = 48000`,
 `CHANNELS = 1`, `FRAME_MS = 20`, `SAMPLES_PER_FRAME = 960`.
@@ -225,15 +225,15 @@ await player.connect()
 | `to_pcm(source_stdout)` | Wrap a byte stream in ffmpeg, decoding to the standard PCM format → `Popen`. |
 | `stream_feed(feed_proc)` | Register an arbitrary producer process (e.g. a curl stream) as the feed and return its PCM pump process. |
 | `stream_ytdlp(url)` | Start `yt-dlp -f bestaudio` for a URL (resolved next to the Python executable first, then `PATH`) and return its PCM pump process. |
-| `set_paused(value)` | Pause/resume the pump. While paused, the pump stops reading, so the producer blocks on its pipe — position is preserved exactly. |
+| `set_paused(value)` | Pause/resume the pump. While paused, the pump stops reading, so the producer blocks on its pipe, position is preserved exactly. |
 | `played_seconds()` | Pause-adjusted elapsed seconds for the current track. |
 | `gain` | Float attribute (1.0 = 100%). Applied per frame via `scale_pcm` when ≠ 1.0. |
 | `paused` | Bool attribute reflecting pause state. |
-| `play_tone(seconds=10, freq=440)` | Publish a generated sine tone — the simplest end-to-end voice check. |
+| `play_tone(seconds=10, freq=440)` | Publish a generated sine tone, the simplest end-to-end voice check. |
 | `stop_current()` | Kill the pump and feed processes and clear pause state. |
 | `disconnect()` | `stop_current()` plus leaving the room. |
 
-`scale_pcm(data, gain)` — module-level helper: multiply s16le samples by
+`scale_pcm(data, gain)`, module-level helper: multiply s16le samples by
 `gain`, clamping to int16 range.
 
 ## `rootbot.music`
@@ -247,7 +247,7 @@ YouTube/Lavalink helpers.
 | `Lavalink(base_url="http://127.0.0.1:2333", password=None, password_file="/root/lavalink/PASSWORD.txt")` | Client for one Lavalink server. |
 | `Lavalink.from_env()` | Build from `LAVALINK_BASE` / `LAVALINK_PASSWORD_FILE` environment variables. |
 | `password()` | Resolve the server password: constructor value → `LAVALINK_PASSWORD` env → password file → `""`. |
-| `available()` | True when a password resolved — i.e. Lavalink playback is usable. |
+| `available()` | True when a password resolved, i.e. Lavalink playback is usable. |
 | `fetch(identifier)` | `GET /v4/loadtracks?identifier=…` with the password header → parsed JSON. |
 | `resolve(query)` | Resolve a URL, video id, or search terms (terms become `ytsearch:`) → `(kind, tracks)` where kind is `"track"`, `"search"`, `"playlist"`, or `None`; tracks are `Track` models. Pasted Root link markup is unwrapped first (`clean_query`). |
 | `search(query, limit=5)` | First `limit` tracks from `resolve`. |

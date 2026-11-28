@@ -1,4 +1,4 @@
-# Design contract — RootBot docs
+# Design contract: RootBot docs
 
 One system for every page of the documentation site. Do not invent one-off
 values; extend this file instead.
@@ -7,7 +7,7 @@ values; extend this file instead.
 
 The product is a headless terminal bot whose only interface is an ASCII
 TUI dashboard in chat. The docs borrow that world: graphite ink neutrals,
-one amber accent (a VU meter / on-air lamp — the audio the bot plays),
+one amber accent (a VU meter / on-air lamp, the audio the bot plays),
 mono display type. Chrome stays quiet; the terminal card is the one rich
 moment.
 
@@ -29,7 +29,7 @@ hairlines.
 ## Type
 
 - Body: IBM Plex Sans, 400/500, hierarchy from size and color.
-- Display and code: JetBrains Mono 400/600 — wordmark, hero title,
+- Display and code: JetBrains Mono 400/600, wordmark, hero title,
   feature titles, all code.
 - Sentence case everywhere. No uppercase tracked labels.
 

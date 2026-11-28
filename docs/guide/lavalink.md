@@ -1,5 +1,5 @@
 ---
-title: "Lavalink and YouTube — RootBot"
+title: "Lavalink and YouTube: RootBot"
 description: "Why the Root music bot fetches YouTube through a Lavalink sidecar with the youtube-source plugin, TV client and OAuth instead of yt-dlp, and how to set it up."
 ---
 
@@ -31,8 +31,8 @@ downloads it automatically if missing. Needs Java 17+.
 The plugin jar must be built from commit
 **`e41dd95f8bd134b51e75080fb28cc805fecb431a`**. That commit contains the
 PlayStation 4 user-agent fix for the TV client ("Use a PlayStation 4
-User-Agent for the TV client", PR #233) — the fix that makes TV-client
-playback work from datacenter IPs — and it is in **no released version**.
+User-Agent for the TV client", PR #233), the fix that makes TV-client
+playback work from datacenter IPs, and it is in **no released version**.
 
 ```bash
 git clone https://github.com/lavalink-devs/youtube-source
@@ -43,17 +43,17 @@ git checkout e41dd95f8bd134b51e75080fb28cc805fecb431a
 ```
 
 The built-in YouTube source stays **disabled** in `application.yml`
-(`sources.youtube: false`) — the plugin replaces it.
+(`sources.youtube: false`), the plugin replaces it.
 
 ### application.yml
 
 Copy `deploy/lavalink/application.yml.template` to `application.yml`
 next to the jar and set:
 
-- `lavalink.server.password` — the server password. Also save it to
+- `lavalink.server.password`, the server password. Also save it to
   `PASSWORD.txt` (mode `600`) in the same folder; the bot reads it from
   there when `LAVALINK_PASSWORD` is not set.
-- `plugins.youtube.oauth.refreshToken` — after the device-code step
+- `plugins.youtube.oauth.refreshToken`, after the device-code step
   below.
 - The client ladder is already set in the template:
   `MUSIC, TV, TVHTML5_SIMPLY, WEB, WEBEMBEDDED, MWEB, ANDROID_VR`.
@@ -68,7 +68,7 @@ curl -H "Authorization: <password>" http://127.0.0.1:2333/v4/info
 ## YouTube OAuth device-code step (one time, manual)
 
 The TV client needs an OAuth refresh token from a **burner** Google
-account — never your main; the plugin's own log warns that Google may
+account, never your main; the plugin's own log warns that Google may
 terminate accounts used this way.
 
 1. Start Lavalink once with `oauth.enabled: true` and no `refreshToken`.
@@ -79,7 +79,7 @@ terminate accounts used this way.
    Lavalink.
 6. Verify: the log shows "YouTube access token refreshed successfully".
 
-With OAuth, the TV client receives normal direct formats — no PO token,
+With OAuth, the TV client receives normal direct formats, no PO token,
 no cookies, and the SABR forcing that attaches to browser-cookie sessions
 does not apply.
 
@@ -87,7 +87,7 @@ does not apply.
 
 Signature deciphering uses the public demo cipher server
 (`https://cipher.kikkia.dev`) by default, via the template's
-`remoteCipher` block. It is a shared demo — fine for light use. For heavy
+`remoteCipher` block. It is a shared demo, fine for light use. For heavy
 reliance, self-host
 [yt-cipher](https://github.com/kikkia/yt-cipher) and point
 `remoteCipher.url` at your instance.

@@ -1,5 +1,5 @@
 ---
-title: "Architecture — RootBot Framework"
+title: "Architecture: RootBot Framework"
 description: "How RootBot works end to end: Bearer-token grpc-web auth, ListMine community discovery, chat polling, SessionCreate into LiveKit voice, and Lavalink audio."
 ---
 
@@ -25,7 +25,7 @@ Root users ── chat ─────────────────▶│
 ```
 
 There is no Root client process, no browser, and no official bot API
-involved at runtime — just HTTPS calls with a captured token, a Lavalink
+involved at runtime, just HTTPS calls with a captured token, a Lavalink
 sidecar, and the LiveKit SDK.
 
 ## Auth: Bearer token over grpc-web
@@ -33,7 +33,7 @@ sidecar, and the LiveKit SDK.
 Every API call is a POST to `https://api.rootapp.com/root.<Service>/<Method>`
 with:
 
-- `Authorization: Bearer <ROOT_TOKEN>` — the alt's session token,
+- `Authorization: Bearer <ROOT_TOKEN>`, the alt's session token,
   captured once from the real client (see
   [Token Capture](/guide/token-capture)). Same model as Discord token
   login.
@@ -45,7 +45,7 @@ Bodies are hand-encoded protobuf. Root identifies communities, channels,
 users, and messages with GUIDs, encoded as a two-`fixed64` message (each
 half is the little-endian storage of the big-endian u64 of that GUID
 half). `rootbot/wire.py` implements just enough protobuf and grpc-web
-framing for all of this — there is no protobuf dependency.
+framing for all of this, there is no protobuf dependency.
 
 Two protocol quirks the library handles for you:
 
@@ -65,7 +65,7 @@ At startup (and every 60 s after), serve discovers where the bot lives:
    (`user_communities[]` → community id + name).
 2. For each community, `CommunityGrpcService/GetExtended` returns all
    channel groups and channels: id, name, and type (**1 = text,
-   4 = voice**). A channel's id *is* its message `container_id` — the
+   4 = voice**). A channel's id *is* its message `container_id`, the
    same GUID addresses its chat and, for voice channels, its voice room.
 3. If `ListMine` returns nothing, serve falls back to the `communities`
    list in `config.json` and logs `discovery=config`.
@@ -76,14 +76,14 @@ never replay as commands; removed channels are unwatched.
 ## Chat: polling List
 
 Realtime chat delivery rides the client's hub socket, which the
-framework does not implement — polling is the read path:
+framework does not implement, polling is the read path:
 
 - `ChatWatcher.poll()` calls `v2.MessageGrpcService/List` per watched
   container (direction "before now", newest first, limit 20).
 - Messages carry **no `created_at`**; ids are time-ordered, so a seen-ID
   set primed at startup is enough to yield only fresh messages.
 - The watcher drops the bot's own messages, empty content, and anything
-  that isn't a command — text starting with `!`, plus bare single digits
+  that isn't a command, text starting with `!`, plus bare single digits
   (search-picker replies).
 - Each message is tagged with its community id, so replies, presence
   checks, and voice joins all happen in the community the command came
@@ -107,12 +107,12 @@ POST /root.WebRtcGrpcService/SessionCreate
 The response carries the backend selector, a LiveKit server URL
 (`wss://…livekit.cloud`), and a short-lived LiveKit JWT (~15 min) with
 publish rights for microphone/camera/screen. The bot ignores the backend
-selector — observed joins land on LiveKit — and hands URL + JWT to the
+selector, observed joins land on LiveKit, and hands URL + JWT to the
 official LiveKit Python SDK, joining the room as a normal participant
 and publishing a mic-source audio track.
 
 **Follow-me:** before joining, serve resolves the target channel with
-the read-only `WebRtcGrpcService/List` presence call — for each voice
+the read-only `WebRtcGrpcService/List` presence call, for each voice
 channel in the command's community, it lists current members; the
 channel containing the command author's user id wins. Nobody in voice →
 `!play` is refused with "Join a voice channel first".
@@ -128,7 +128,7 @@ For a track, the player picks a source:
 
 1. **Lavalink first** (YouTube URLs): `GET /youtube/stream/<videoId>` on
    the local Lavalink, authenticated with its password. Lavalink's
-   youtube-source plugin fetched real audio via the TV client + OAuth —
+   youtube-source plugin fetched real audio via the TV client + OAuth -
    the route that survives datacenter IPs (see
    [Lavalink](/guide/lavalink)).
 2. **yt-dlp fallback** (non-YouTube URLs, or no Lavalink password):
@@ -145,7 +145,7 @@ frame (960 samples) at a time and pushes it into the LiveKit
 - **Pause** is implemented at the frame pump: `play_process` simply
   stops reading the ffmpeg pipe and stops calling `capture_frame`.
   ffmpeg and the source process block on their full pipes, so nothing is
-  lost and nothing desyncs — resume continues at the exact sample.
+  lost and nothing desyncs, resume continues at the exact sample.
   Position tracking is a monotonic clock minus accumulated paused time,
   so `!np` progress stays honest across pauses.
 - **Volume** is per-frame PCM gain: samples are multiplied by
@@ -157,5 +157,5 @@ frame (960 samples) at a time and pushes it into the LiveKit
 When the queue drains, serve schedules an **idle auto-leave** after
 300 s instead of dropping immediately; a new `!play` cancels the timer
 and reuses the connection. `!stop` sets a flag that makes the playback
-loop leave as soon as the current track is torn down — and also
+loop leave as soon as the current track is torn down, and also
 suppresses autoplay.

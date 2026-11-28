@@ -1,5 +1,5 @@
 ---
-title: "Configuration — RootBot Framework"
+title: "Configuration: RootBot Framework"
 description: "Every RootBot setting explained: the .env file (ROOT_TOKEN, LAVALINK_BASE, LAVALINK_PASSWORD) and the config.json community and channel ids."
 ---
 
@@ -24,7 +24,7 @@ Loaded by `examples/musicbot/serve.sh` and by the systemd unit
 
 Without a usable Lavalink password, the bot treats Lavalink as
 unavailable: YouTube links fall back to yt-dlp (which will normally fail
-from a server IP — see [Lavalink](/guide/lavalink)), and search/play
+from a server IP, see [Lavalink](/guide/lavalink)), and search/play
 resolution returns nothing.
 
 ## `config.json`
@@ -51,7 +51,7 @@ Fields (from `config.example.json`):
 | --- | --- |
 | `community_id` | Home community id. Used as the join target fallback when no follow-me target is pending, and as the discovery fallback seed. |
 | `container_id` | Default voice channel (container) id in the home community, paired with `community_id` for the fallback join. If discovery finds the home community but not this channel, the bot appends it as a voice channel so the fallback still works. |
-| `communities` | Fallback list of `{id, name}` used **only** when API discovery (`ListMine`) returns nothing. Normally you never maintain this — discovery finds every community the alt belongs to. |
+| `communities` | Fallback list of `{id, name}` used **only** when API discovery (`ListMine`) returns nothing. Normally you never maintain this, discovery finds every community the alt belongs to. |
 
 In practice: once discovery works (`discovery=api` in the startup log),
 the ids in this file barely matter. They exist so the bot can still start
@@ -64,7 +64,7 @@ Lavalink has its own config, templated at
 
 | Setting | Value in template | Notes |
 | --- | --- | --- |
-| `server.port` / `server.address` | `2333` / `127.0.0.1` | Localhost only — Lavalink is a sidecar, never expose it. |
+| `server.port` / `server.address` | `2333` / `127.0.0.1` | Localhost only, Lavalink is a sidecar, never expose it. |
 | `lavalink.server.password` | placeholder | Must match what the bot reads via `LAVALINK_PASSWORD` / `PASSWORD.txt`. |
 | `lavalink.server.sources.youtube` | `false` | Built-in source disabled; the plugin replaces it. |
 | `plugins.youtube.clients` | `MUSIC, TV, TVHTML5_SIMPLY, WEB, WEBEMBEDDED, MWEB, ANDROID_VR` | Client ladder. Only TV supports OAuth. |

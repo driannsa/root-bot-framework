@@ -1,9 +1,9 @@
-# rootbot — a headless bot framework for Root
+# rootbot: a headless bot framework for Root
 
 A framework for building bots for Root (rootapp.com). It runs a normal
 user account headlessly as a bot: Bearer-token auth over grpc-web, polled
 text-chat commands, and LiveKit voice. A complete music bot built on the
-framework is included as the reference example — the framework itself is
+framework is included as the reference example, the framework itself is
 bot-agnostic.
 
 The engineering standard this codebase is built and reviewed against
@@ -13,52 +13,52 @@ for it.
 
 ## Architecture
 
-- `rootbot/bot.py` — `Bot`: the framework core. Owns the client,
+- `rootbot/bot.py`, `Bot`: the framework core. Owns the client,
   multi-community discovery and the polling loop; `@bot.command`
   decorator with typed `Context`, argument converters, per-user
   cooldowns, aliases, owner-only commands and auto-generated help;
   `@bot.event` hooks (`on_ready`, `on_message`, `on_voice_join` /
   `on_voice_leave` via presence diffing, `on_tick`, `on_shutdown`);
-  a middleware pipeline around dispatch. Handler errors are contained —
+  a middleware pipeline around dispatch. Handler errors are contained -
   the loop never dies from a command.
-- `rootbot/models.py` — typed dataclasses (`Message`, `Channel`,
+- `rootbot/models.py`, typed dataclasses (`Message`, `Channel`,
   `Community`, `User`, `Member`, `Role`, `VoiceMember`, `Track`) that
   also support dict-style access.
-- `rootbot/errors.py` — `RootBotError` hierarchy (`AuthError`,
+- `rootbot/errors.py`, `RootBotError` hierarchy (`AuthError`,
   `APIError`, `NotFoundError`, `ConfigError`, `TokenMissingError`,
   `ConversionError`).
-- `rootbot/config.py` — `BotConfig` + loading: `ROOT_TOKEN` from the
+- `rootbot/config.py`, `BotConfig` + loading: `ROOT_TOKEN` from the
   environment or a `.env` file, optional JSON config, validated.
-- `rootbot/client.py` — `RootApi`: authenticated calls to
+- `rootbot/client.py`, `RootApi`: authenticated calls to
   api.rootapp.com (GetSelf, ListMine/GetExtended discovery, chat
   List/Create/Edit/Delete/Pin, voice presence, SessionCreate), with
   bounded retries (exponential backoff + jitter) on transient failures.
-- `rootbot/chat.py` — `ChatWatcher`: polls every watched channel,
+- `rootbot/chat.py`, `ChatWatcher`: polls every watched channel,
   primes a seen-ID set at startup, routes messages per community.
-- `rootbot/cache.py` — bounded LRU entity cache for users, channels,
+- `rootbot/cache.py`, bounded LRU entity cache for users, channels,
   communities and members.
-- `rootbot/middleware.py` — middleware pipeline support, with logging
+- `rootbot/middleware.py`, middleware pipeline support, with logging
   and rate-limit middleware included.
-- `rootbot/converters.py` — argument converters (`5m` durations, int,
+- `rootbot/converters.py`, argument converters (`5m` durations, int,
   float, bool, raw string).
-- `rootbot/text.py` — long-message splitting (plain text only; the
+- `rootbot/text.py`, long-message splitting (plain text only; the
   framework never generates mention markup).
-- `rootbot/logging.py` — stdlib logging setup with a redaction filter
+- `rootbot/logging.py`, stdlib logging setup with a redaction filter
   that strips Bearer tokens and registered secrets from log records.
-- `rootbot/testing.py` — `FakeRootApi` + `FakeClock` for writing bot
+- `rootbot/testing.py`, `FakeRootApi` + `FakeClock` for writing bot
   tests with no network and no sleeping.
-- `rootbot/wire.py` — minimal protobuf + grpc-web framing, GUID codec.
-- `rootbot/music.py` — `Lavalink` client: track resolve/search and the
+- `rootbot/wire.py`, minimal protobuf + grpc-web framing, GUID codec.
+- `rootbot/music.py`, `Lavalink` client: track resolve/search and the
   audio stream endpoint of a Lavalink sidecar with the youtube-source
   plugin (direct YouTube access from a server IP does not work).
-- `rootbot/voice.py` — `Player`: joins the LiveKit room from a
+- `rootbot/voice.py`, `Player`: joins the LiveKit room from a
   SessionCreate reply and publishes a mic track fed by ffmpeg PCM, with
   pause and volume. **Voice is an optional integration, not part of the
-  core Bot** — the core skeleton is voice-free; only the music example
+  core Bot**, the core skeleton is voice-free; only the music example
   uses this module.
-- `examples/musicbot/` — the music bot itself (serve loop + commands),
+- `examples/musicbot/`, the music bot itself (serve loop + commands),
   written only against the library above.
-- `examples/echobot/`, `examples/modbot/` — minimal bots proving the
+- `examples/echobot/`, `examples/modbot/`, minimal bots proving the
   framework is not music-specific.
 
 ## Build your first bot
@@ -107,7 +107,7 @@ add `cooldown=30` for a per-user cooldown; wrap dispatch with
 
 ## Prerequisites
 
-- A Root **alt account** (throwaway, nothing paid attached — see limits).
+- A Root **alt account** (throwaway, nothing paid attached, see limits).
 - A Linux VPS (Ubuntu) with Python 3.11+, ffmpeg, Java 17+, curl.
 - A **burner Google account** for the Lavalink YouTube OAuth step.
 - The alt's Bearer token, captured once from the real client
@@ -119,8 +119,8 @@ add `cooldown=30` for a per-user cooldown; wrap dispatch with
    mitmproxy, system proxy OFF, CA in the user store, ~20 s in voice).
 2. Configure: copy `.env.example` to `.env` and set `ROOT_TOKEN`; copy
    `config.example.json` to `examples/musicbot/config.json` (the ids are
-   only a fallback — serve discovers the alt's communities automatically).
-3. Set up Lavalink: see `deploy/lavalink/README.md` — build the
+   only a fallback, serve discovers the alt's communities automatically).
+3. Set up Lavalink: see `deploy/lavalink/README.md`, build the
    youtube-source plugin jar, write `application.yml`, and do the one-time
    OAuth device-code approval with the burner account.
 4. Deploy: `bash deploy/deploy.sh root@your-vps` (override the SSH command
@@ -142,12 +142,12 @@ playing, and leaves after 5 idle minutes.
 
 Two stubbed suites (no network, no LiveKit), 232 checks total:
 
-- `python3 tests/test_serve.py` — 150 checks: wire parsing of ListMine,
+- `python3 tests/test_serve.py`, 150 checks: wire parsing of ListMine,
   watcher routing, follow-me, shuffle, autoplay, cards, playback loop.
-- `python3 tests/test_framework.py` — 82 checks: converters, middleware
+- `python3 tests/test_framework.py`, 82 checks: converters, middleware
   order/veto, cooldowns on a fake clock, auto-help, aliases, owner-only
   commands, log redaction, client retries, the entity cache, unknown
-  payload fields, message splitting — written against
+  payload fields, message splitting, written against
   `rootbot.testing` (`FakeRootApi`, `FakeClock`).
 
 Quality gates (also in CI): `ruff format --check`, `ruff check`, and
@@ -155,15 +155,15 @@ Quality gates (also in CI): `ruff format --check`, `ruff check`, and
 
 ## Setting reference
 
-`.env` (see `.env.example`): `ROOT_TOKEN` — the alt's session Bearer
-token. `LAVALINK_PASSWORD` — Lavalink server password; if empty, read from
+`.env` (see `.env.example`): `ROOT_TOKEN`, the alt's session Bearer
+token. `LAVALINK_PASSWORD`, Lavalink server password; if empty, read from
 `LAVALINK_PASSWORD_FILE` (default `/root/lavalink/PASSWORD.txt`).
-`LAVALINK_BASE` — Lavalink REST base (default `http://127.0.0.1:2333`).
-`ROOTBOT_CONFIG` — explicit path to the bot config JSON.
+`LAVALINK_BASE`, Lavalink REST base (default `http://127.0.0.1:2333`).
+`ROOTBOT_CONFIG`, explicit path to the bot config JSON.
 
 `config.json` (see `config.example.json`): `community_id` / `container_id`
-— home community and default voice channel, used as the join fallback and
-as the discovery fallback seed. `communities` — fallback list of
+- home community and default voice channel, used as the join fallback and
+as the discovery fallback seed. `communities`, fallback list of
 `{id, name}` used only when API discovery returns nothing.
 
 ## Honest limits
@@ -173,7 +173,7 @@ as the discovery fallback seed. `communities` — fallback list of
   attached, and never your main account.
 - Bearer token lifetime is unknown (hours at least). When it dies the log
   fills with poll errors; recapture and replace `ROOT_TOKEN`.
-- Chat is plain text only — a user account cannot send real embeds, so
+- Chat is plain text only, a user account cannot send real embeds, so
   the bot formats embed-style text cards instead. The framework only
   ever sends plain text (it never generates mention markup), and long
   replies are split automatically at `message_limit` (default 2000
