@@ -76,7 +76,8 @@
 }
 
 // Buttons and cards: 4px radius, flat, hover is a ground shift only.
-.vp-hero .action-button {
+.vp-hero .action-button,
+.vp-button {
   border-radius: 4px !important;
   box-shadow: none;
   transition: background-color 150ms ease, color 150ms ease;
