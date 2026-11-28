@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+.env
+config.json
+examples/musicbot/config.json
+serve.log
+docs/node_modules/
+docs/.vuepress/dist/
+docs/.vuepress/.cache/
+docs/.vuepress/.temp/

@@ -1,0 +1,35 @@
+server:
+  port: 2333
+  address: 127.0.0.1
+lavalink:
+  server:
+    password: "CHANGE_ME_LAVALINK_PASSWORD"
+    sources:
+      youtube: false
+  plugins:
+    - dependency: "dev.lavalink.youtube:youtube-plugin:e41dd95f8bd134b51e75080fb28cc805fecb431a"
+      snapshot: true
+plugins:
+  youtube:
+    enabled: true
+    allowSearch: true
+    allowDirectVideoIds: true
+    allowDirectPlaylistIds: true
+    clients:
+      - MUSIC
+      - TV
+      - TVHTML5_SIMPLY
+      - WEB
+      - WEBEMBEDDED
+      - MWEB
+      - ANDROID_VR
+    oauth:
+      enabled: true
+      refreshToken: "PASTE_REFRESH_TOKEN_HERE_AFTER_DEVICE_CODE_STEP"
+    remoteCipher:
+      url: "https://cipher.kikkia.dev"
+      userAgent: "root-bot-lavalink"
+logging:
+  level:
+    root: INFO
+    lavalink: INFO

@@ -1,0 +1,105 @@
+import json
+import os
+import re
+import subprocess
+import urllib.parse
+import urllib.request
+
+
+def youtube_id(url):
+    parsed = urllib.parse.urlparse(url)
+    host = parsed.netloc.lower()
+    if "youtu.be" in host:
+        return parsed.path.lstrip("/") or None
+    if "youtube.com" in host:
+        values = urllib.parse.parse_qs(parsed.query).get("v")
+        if values:
+            return values[0]
+        match = re.search(r"/(?:shorts|embed|live)/([\w-]{6,})", parsed.path)
+        if match:
+            return match.group(1)
+    return None
+
+
+def info_track(track):
+    info = (track or {}).get("info") or {}
+    if not info.get("uri"):
+        return None
+    return {
+        "title": info.get("title") or info["uri"],
+        "url": info["uri"],
+        "duration": info.get("length"),
+        "author": info.get("author"),
+    }
+
+
+class Lavalink:
+    def __init__(self, base_url="http://127.0.0.1:2333", password=None,
+                 password_file="/root/lavalink/PASSWORD.txt"):
+        self.base_url = base_url.rstrip("/")
+        self._password = password
+        self.password_file = password_file
+
+    @classmethod
+    def from_env(cls):
+        return cls(
+            base_url=os.environ.get("LAVALINK_BASE", "http://127.0.0.1:2333"),
+            password_file=os.environ.get(
+                "LAVALINK_PASSWORD_FILE", "/root/lavalink/PASSWORD.txt"
+            ),
+        )
+
+    def password(self):
+        if self._password:
+            return self._password
+        env = os.environ.get("LAVALINK_PASSWORD", "").strip()
+        if env:
+            return env
+        if self.password_file and os.path.exists(self.password_file):
+            return open(self.password_file).read().strip()
+        return ""
+
+    def available(self):
+        return bool(self.password())
+
+    def fetch(self, identifier):
+        url = self.base_url + "/v4/loadtracks?identifier=" + urllib.parse.quote(
+            identifier, safe=""
+        )
+        req = urllib.request.Request(url, headers={"Authorization": self.password()})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.load(r)
+
+    def resolve(self, query):
+        if youtube_id(query) or query.startswith("http"):
+            identifier = query
+        else:
+            identifier = "ytsearch:" + query
+        data = self.fetch(identifier)
+        load_type = data.get("loadType")
+        payload = data.get("data") or {}
+        if load_type == "track":
+            track = info_track(payload)
+            return "track", [track] if track else []
+        if load_type == "search":
+            tracks = [t for t in (info_track(x) for x in payload) if t]
+            return "search", tracks
+        if load_type == "playlist":
+            tracks = [t for t in (info_track(x) for x in payload.get("tracks") or []) if t]
+            return "playlist", tracks
+        return None, []
+
+    def search(self, query, limit=5):
+        kind, tracks = self.resolve(query)
+        return tracks[:limit]
+
+    def load(self, query):
+        kind, tracks = self.resolve(query)
+        return tracks[0] if tracks else None
+
+    def open_stream(self, video_id):
+        return subprocess.Popen(
+            ["curl", "-s", "-H", "Authorization: " + self.password(),
+             self.base_url + "/youtube/stream/" + video_id],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        )

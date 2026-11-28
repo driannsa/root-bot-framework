@@ -1,0 +1,16 @@
+[Unit]
+Description=Lavalink (YouTube source for rootbot)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/lavalink
+ExecStart=/usr/bin/java -jar /opt/lavalink/Lavalink.jar
+Restart=on-failure
+RestartSec=5
+StandardOutput=append:/opt/lavalink/lavalink.log
+StandardError=append:/opt/lavalink/lavalink.log
+
+[Install]
+WantedBy=multi-user.target

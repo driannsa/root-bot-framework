@@ -1,0 +1,17 @@
+[Unit]
+Description=Root music bot (rootbot framework)
+After=network-online.target lavalink.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/rootbot
+EnvironmentFile=/opt/rootbot/.env
+ExecStart=/opt/rootbot/.venv/bin/python -m examples.musicbot.musicbot serve
+Restart=on-failure
+RestartSec=5
+StandardOutput=append:/opt/rootbot/serve.log
+StandardError=append:/opt/rootbot/serve.log
+
+[Install]
+WantedBy=multi-user.target
