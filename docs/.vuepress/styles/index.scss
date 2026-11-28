@@ -36,6 +36,9 @@
   --vp-code-line-highlight-color: rgba(46, 170, 220, 0.1);
   --vp-code-font-size: 0.85em;
 
+  --vp-home-hero-name-color: #37352f;
+  --vp-home-hero-name-background: none;
+
   --vp-c-tip: #2eaadc;
   --vp-badge-tip-bg: rgba(46, 170, 220, 0.1);
   --vp-badge-tip-border: rgba(46, 170, 220, 0.3);
@@ -74,22 +77,24 @@
 
 // Buttons and cards: 4px radius, flat, hover is a ground shift only.
 .vp-hero .action-button {
-  border-radius: 4px;
+  border-radius: 4px !important;
   box-shadow: none;
   transition: background-color 150ms ease, color 150ms ease;
 }
 
+// The theme's scoped component styles outrank plain class selectors, so
+// the card surface is asserted with !important.
 .vp-feature {
-  background-color: #ffffff;
-  border: 1px solid var(--vp-c-border);
-  border-radius: 4px;
+  background-color: #ffffff !important;
+  border: 1px solid var(--vp-c-border) !important;
+  border-radius: 4px !important;
   box-shadow: none;
   transition: background-color 150ms ease;
 }
 
 .vp-feature:hover {
-  background-color: var(--vp-c-bg-alt);
-  border-color: var(--vp-c-border);
+  background-color: var(--vp-c-bg-alt) !important;
+  border-color: var(--vp-c-border) !important;
 }
 
 .vp-feature .title {
