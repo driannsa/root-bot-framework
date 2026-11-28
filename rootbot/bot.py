@@ -310,7 +310,7 @@ class Bot:
             nxt = step
         return await nxt()
 
-    async def dispatch(self, message: Message) -> bool:
+    async def dispatch(self, message: Message | dict[str, Any]) -> bool:
         if not isinstance(message, Message):
             message = Message.from_dict(message)
         self.cache.put_user(User(id=message.user_id or "", name=message.user_name))
@@ -405,7 +405,7 @@ class Bot:
             if not cid:
                 continue
             try:
-                channels = self.api.list_channels(cid)
+                channels: list[Any] = self.api.list_channels(cid)
             except Exception as e:
                 log.info(f"serve: GetExtended error: {e!r}")
                 channels = []

@@ -15,29 +15,66 @@ dependencies = []
 [project.optional-dependencies]
 voice = ["livekit==1.3.0"]
 music = ["livekit==1.3.0", "yt-dlp"]
-dev = ["mypy", "ruff"]
+dev = ["mypy", "ruff", "pytest", "pytest-cov", "pytest-socket", "pytest-randomly", "pip-audit"]
 
 [tool.setuptools.packages.find]
 include = ["rootbot*"]
+
+[tool.setuptools.package-data]
+rootbot = ["py.typed"]
 
 [tool.ruff]
 target-version = "py311"
 line-length = 88
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I"]
+select = ["E", "F", "I", "B", "UP", "ASYNC", "SIM", "RUF", "S", "T20", "PT", "C4", "N", "PGH"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*.py" = ["E402"]
+# Tests use plain asserts by design, print their check counts, embed fake
+# credentials as fixtures, and run the standalone suites via subprocess.
+"tests/*.py" = ["E402", "S101", "T201", "S105", "S106", "S603", "RUF059", "UP012", "RUF007", "B905"]
+# Build scripts print their progress.
+"scripts/*.py" = ["T201"]
+# Examples are runnable scripts: printing is their user interface.
+"examples/echobot/*.py" = ["T201"]
+# The music bot is a deployed application, not library code; its nested
+# conditionals, unpacking and exception chaining are left as-is in Phase 1.
+"examples/musicbot/*.py" = ["T201", "SIM102", "RUF059", "B904"]
+# The client only ever opens the Root and Lavalink API URLs it is given;
+# auditing the scheme again here would not change that.
+"rootbot/client.py" = ["S310"]
+# TOKEN_HINT is a help string, not a credential.
+"rootbot/config.py" = ["S105"]
+# Lavalink access is the module's job: it opens its own API URLs and spawns
+# curl with a fixed argument list; password_file is a parameter name.
+"rootbot/music.py" = ["S107", "S310", "S603", "S607"]
+# The player spawns ffmpeg/yt-dlp with fixed argument lists.
+"rootbot/voice.py" = ["S603"]
 
 [tool.mypy]
 python_version = "3.11"
-disallow_untyped_defs = true
-warn_return_any = true
+strict = true
+warn_unreachable = true
 warn_unused_ignores = true
-no_implicit_optional = true
-check_untyped_defs = true
 
 [[tool.mypy.overrides]]
 module = "livekit.*"
 ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# --disable-socket blocks network in tests; --allow-unix-socket lets
+# asyncio.run use its internal self-pipe socketpair.
+addopts = "-q --strict-markers --disable-socket --allow-unix-socket"
+markers = [
+    "integration: runs a standalone suite in a subprocess to guard its check count",
+]
+
+[tool.coverage.run]
+source = ["rootbot"]
+
+[tool.coverage.report]
+# Phase 1 baseline measured 2026-11-29 (69.35%, original suites). Ratchet:
+# this number may only go up.
+fail_under = 69
