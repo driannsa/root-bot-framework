@@ -7,11 +7,11 @@ on Ubuntu runners:  pip install pillow && python3 scripts/make-og.py
 from PIL import Image, ImageDraw, ImageFont
 
 W, H = 1200, 630
-BG = (15, 17, 20)
-PANEL = (23, 26, 31)
-INK = (232, 234, 237)
-MUTED = (154, 160, 170)
-AMBER = (245, 181, 68)
+BG = (247, 246, 243)
+PANEL = (255, 255, 255)
+INK = (55, 53, 47)
+MUTED = (115, 114, 109)
+AMBER = (46, 170, 220)
 
 FB = '/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf'
 FR = '/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf'

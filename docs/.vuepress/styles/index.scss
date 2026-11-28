@@ -1,116 +1,115 @@
-// RootBot docs theme.
-// Direction: the product is a headless terminal bot whose only UI is an
-// ASCII TUI dashboard. The docs borrow that world — graphite ink neutrals,
-// one amber accent (a VU meter / on-air lamp, from the audio the bot plays),
-// IBM Plex Sans for reading and JetBrains Mono for code, the wordmark and
-// display type. Chrome stays quiet; the terminal card carries the character.
+// RootBot docs theme: Notion style.
+// A document on beige paper. The chrome recedes until only the content is
+// left: paper #f7f6f3, ink #37352f, hairlines #e9e7e4, one link blue
+// #2eaadc. Hover shifts the ground only, over 150ms, with no translation,
+// no scale and no shadow. Radius 4px. The reference theme is light, so
+// both appearance modes resolve to the same paper palette.
 //
-// Written against the @vuepress/theme-default rc.142 API (--vp-* variables,
-// .vp-* classes, [data-theme=dark]).
+// Written against the @vuepress/theme-default rc.142 API (--vp-*
+// variables, .vp-* classes, [data-theme=dark]).
 
-:root {
-  --vp-font-family-base: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --vp-font-family-mono: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, monospace;
+:root,
+[data-theme='dark'] {
+  --vp-font-family-base: Inter, -apple-system, 'Segoe UI', 'PingFang SC', sans-serif;
+  --vp-font-family-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --vp-c-brand: #b45309;
-  --vp-c-brand-hover: #d97706;
-  --vp-c-brand-bg: #b45309;
-  --vp-c-brand-soft: rgba(180, 83, 9, 0.12);
+  --vp-c-brand: #2eaadc;
+  --vp-c-brand-hover: #1f8cbd;
+  --vp-c-brand-bg: #2eaadc;
+  --vp-c-brand-soft: rgba(46, 170, 220, 0.1);
 
-  --vp-c-bg: #fbfbfa;
-  --vp-c-bg-alt: #f4f4f1;
-  --vp-c-bg-soft: #ececea;
+  --vp-c-bg: #f7f6f3;
+  --vp-c-bg-alt: #efedea;
+  --vp-c-bg-soft: #efedea;
   --vp-c-bg-elv: #ffffff;
 
-  --vp-c-text-1: #1d2129;
-  --vp-c-text-2: #4a5058;
-  --vp-c-text-3: #6d747e;
+  --vp-c-text-1: #37352f;
+  --vp-c-text-2: rgba(55, 53, 47, 0.75);
+  --vp-c-text-3: rgba(55, 53, 47, 0.55);
 
-  --vp-c-border: #e0e0dc;
-  --vp-c-border-hard: #cfcfc9;
-  --vp-c-divider: #e6e6e2;
+  --vp-c-border: #e9e7e4;
+  --vp-c-border-hard: #e9e7e4;
+  --vp-c-divider: #e9e7e4;
 
-  --vp-code-bg: #f1f0eb;
-  --vp-code-block-bg: #f1f0eb;
-  --vp-code-line-highlight-color: rgba(180, 83, 9, 0.12);
+  --vp-code-bg: #efedea;
+  --vp-code-block-bg: #efedea;
+  --vp-code-line-highlight-color: rgba(46, 170, 220, 0.1);
   --vp-code-font-size: 0.85em;
 
-  --vp-c-tip: #b45309;
-  --vp-badge-tip-bg: rgba(180, 83, 9, 0.12);
-  --vp-badge-tip-border: rgba(180, 83, 9, 0.3);
-  --vp-badge-tip-text: #b45309;
+  --vp-c-tip: #2eaadc;
+  --vp-badge-tip-bg: rgba(46, 170, 220, 0.1);
+  --vp-badge-tip-border: rgba(46, 170, 220, 0.3);
+  --vp-badge-tip-text: #1f8cbd;
 }
 
-[data-theme='dark'] {
-  --vp-c-brand: #f5b544;
-  --vp-c-brand-hover: #ffc95e;
-  --vp-c-brand-bg: #f5b544;
-  --vp-c-brand-soft: rgba(245, 181, 68, 0.14);
-
-  --vp-c-bg: #0f1114;
-  --vp-c-bg-alt: #16191e;
-  --vp-c-bg-soft: #1d2127;
-  --vp-c-bg-elv: #262b33;
-
-  --vp-c-text-1: #e8eaed;
-  --vp-c-text-2: #b6bcc4;
-  --vp-c-text-3: #9aa0aa;
-
-  --vp-c-border: #262b33;
-  --vp-c-border-hard: #333a44;
-  --vp-c-divider: #21262d;
-
-  --vp-code-bg: #171a1f;
-  --vp-code-block-bg: #171a1f;
-  --vp-code-line-highlight-color: rgba(245, 181, 68, 0.14);
-
-  --vp-c-tip: #f5b544;
-  --vp-badge-tip-bg: rgba(245, 181, 68, 0.14);
-  --vp-badge-tip-border: rgba(245, 181, 68, 0.3);
-  --vp-badge-tip-text: #f5b544;
-}
-
-// Wordmark and display type in mono — the signature of the terminal world.
+// Type: one sans face, semibold headings, relaxed body measure.
 .vp-navbar-title {
-  font-family: var(--vp-font-family-mono);
   font-weight: 600;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
 }
 
 .vp-hero .heading {
-  font-family: var(--vp-font-family-mono);
   font-weight: 600;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.01em;
+  background: none;
+  -webkit-background-clip: initial;
+  background-clip: initial;
+  -webkit-text-fill-color: currentColor;
+  color: var(--vp-c-text-1);
 }
 
-// Feature cards: hairline boxes, no soft shadows, mono titles.
+.vp-hero .tagline {
+  color: var(--vp-c-text-2);
+  line-height: 1.6;
+}
+
+// Everything left-aligned; headings are never centred.
+.vp-hero {
+  text-align: left;
+}
+
+.vp-hero .actions {
+  justify-content: flex-start;
+}
+
+// Buttons and cards: 4px radius, flat, hover is a ground shift only.
+.vp-hero .action-button {
+  border-radius: 4px;
+  box-shadow: none;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
 .vp-feature {
-  border-color: var(--vp-c-border);
-  background-color: var(--vp-c-bg);
+  background-color: #ffffff;
+  border: 1px solid var(--vp-c-border);
+  border-radius: 4px;
+  box-shadow: none;
+  transition: background-color 150ms ease;
 }
 
 .vp-feature:hover {
-  border-color: var(--vp-c-brand);
+  background-color: var(--vp-c-bg-alt);
+  border-color: var(--vp-c-border);
 }
 
 .vp-feature .title {
-  font-family: var(--vp-font-family-mono);
-  font-size: 0.98rem;
   font-weight: 600;
+  font-size: 0.98rem;
 }
 
 .vp-feature .details {
   color: var(--vp-c-text-2);
   font-size: 0.92rem;
-  line-height: 1.55;
+  line-height: 1.6;
 }
 
-// The terminal card: the bot's real dashboard, shown as it appears in chat.
-// Always dark, in both modes — it is a terminal, not a themed surface.
+// The dashboard card: content, not chrome. It sits on the paper like a
+// pasted code block, white page surface, hairline frame, ink text.
 .term-card {
-  background: #101216;
-  border: 1px solid #262b33;
-  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid var(--vp-c-border);
+  border-radius: 4px;
+  box-shadow: none;
   padding: 1rem 1.25rem 1.1rem;
   margin: 2rem 0;
   overflow-x: auto;
@@ -122,23 +121,23 @@
   gap: 0.5rem;
   font-family: var(--vp-font-family-mono);
   font-size: 0.78rem;
-  color: #9aa0aa;
+  color: var(--vp-c-text-3);
   padding-bottom: 0.75rem;
   margin-bottom: 0.75rem;
-  border-bottom: 1px solid #21262d;
+  border-bottom: 1px solid var(--vp-c-divider);
 }
 
 .term-card .term-dot {
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: #f5b544;
+  background: var(--vp-c-brand);
   flex: none;
 }
 
 .term-card pre {
   background: transparent;
-  color: #e8eaed;
+  color: var(--vp-c-text-1);
   font-family: var(--vp-font-family-mono);
   font-size: 0.82rem;
   line-height: 1.5;
@@ -147,7 +146,7 @@
 }
 
 .term-card .acc {
-  color: #f5b544;
+  color: var(--vp-c-brand-hover);
 }
 
 .term-caption {
@@ -157,12 +156,23 @@
   margin-bottom: 2rem;
 }
 
-// Code and content polish.
+// Content polish: hairline rules, 4px code corners, no shadows anywhere.
 div[class*='language-'] {
-  border-radius: 10px;
+  border-radius: 4px;
+  box-shadow: none;
 }
 
 .vp-content h2 {
+  border-bottom: 1px solid var(--vp-c-divider);
+}
+
+.vp-content p,
+.vp-content li {
+  line-height: 1.6;
+}
+
+.vp-navbar {
+  box-shadow: none;
   border-bottom: 1px solid var(--vp-c-divider);
 }
 

@@ -13,7 +13,7 @@ actions:
     type: secondary
 features:
   - title: No paid bot slot
-    details: Root sells bot/app slots as paid "Cores". This framework skips the app store entirely: the bot is a regular user account driven over the same API the desktop client uses.
+    details: Root sells bot/app slots as paid "Cores". This framework skips the app store entirely. The bot is a regular user account driven over the same API the desktop client uses.
   - title: Token auth, like Discord
     details: One captured Bearer token is the whole login. The framework speaks grpc-web to api.rootapp.com with hand-rolled protobuf, no SDK, no browser, no client process.
   - title: Real voice via LiveKit

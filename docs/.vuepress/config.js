@@ -65,7 +65,7 @@ export default defineUserConfig({
 
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: `${BASE}logo.svg` }],
-    ['meta', { name: 'theme-color', content: '#0f1114' }],
+    ['meta', { name: 'theme-color', content: '#f7f6f3' }],
     [
       'meta',
       {
@@ -87,7 +87,7 @@ export default defineUserConfig({
       'link',
       {
         rel: 'stylesheet',
-        href: 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap',
+        href: 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap',
       },
     ],
   ],
