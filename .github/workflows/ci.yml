@@ -8,6 +8,7 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         python-version: ["3.11", "3.12", "3.13"]
     steps:
@@ -16,7 +17,11 @@ jobs:
         with:
           python-version: "${{ matrix.python-version }}"
       - name: Install
-        run: pip install -e ".[dev]"
+        # Upgrade pip first: pip-audit audits pip itself, and the runner's
+        # bundled pip (notably on 3.11) carries known vulnerabilities.
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
       - name: Ruff format check
         run: ruff format --check rootbot examples tests
       - name: Ruff lint
