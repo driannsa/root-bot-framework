@@ -12,6 +12,9 @@ are built only on what is documented here. All modules use the standard
 library except `voice.py`, which uses the LiveKit Python SDK
 (`livekit==1.3.0`).
 
+For the exact signature of every public symbol, see the
+[API Reference](/reference/api).
+
 ## `rootbot.bot`
 
 `Bot`, the framework core. It owns the API client, multi-community

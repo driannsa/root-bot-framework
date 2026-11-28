@@ -10,19 +10,15 @@ sound.
 
 ## The big picture
 
-```
-Root client (Windows)                VPS
-┌──────────────────┐   capture once  ┌─────────────────────────────────┐
-│ alt account      │ ──────────────▶ │ .env: ROOT_TOKEN                │
-│ session          │   Proxifier +   │                                 │
-└──────────────────┘   mitmproxy     │ rootbot (Python)                │
-                                     │  ├─ client.py ── grpc-web ──────┼──▶ api.rootapp.com
-Root users ── chat ─────────────────▶│  ├─ chat.py    poll List ~2 s   │    (auth, chat, presence,
-                                     │  ├─ music.py ── REST ──────────▶│    SessionCreate)
-                                     │  │                Lavalink ─────┼──▶ YouTube (TV + OAuth)
-                                     │  └─ voice.py ── LiveKit SDK ───┼──▶ LiveKit Cloud room
-                                     └─────────────────────────────────┘
-```
+![Flowchart: token capture from the official client, the Bot polling chat through the grpc-web API, command dispatch, and the music example streaming YouTube audio through Lavalink and ffmpeg into a LiveKit room](/architecture-flow.svg)
+
+The whole system in one picture. A session token is captured once
+from the official client and stored as `ROOT_TOKEN`. The Bot polls
+chat through the grpc-web API, dispatches commands through middleware
+to handlers, and replies in the same channel. For the music example, a
+handler resolves audio through a Lavalink sidecar, ffmpeg decodes it
+to PCM, and the Player publishes it into a LiveKit room joined with a
+`SessionCreate` call.
 
 There is no Root client process, no browser, and no official bot API
 involved at runtime, just HTTPS calls with a captured token, a Lavalink

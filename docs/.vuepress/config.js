@@ -147,6 +147,7 @@ export default defineUserConfig({
           items: [
             { text: 'Architecture', link: '/reference/architecture' },
             { text: 'Library', link: '/reference/library' },
+            { text: 'API Reference', link: '/reference/api' },
             { text: 'Music Bot', link: '/reference/musicbot' },
             { text: 'Standards', link: '/reference/standards' },
           ],

@@ -25,6 +25,7 @@ code honestly: done, or deferred with the reason.
 | §12 Configuration | Env / `.env` / JSON layering in `rootbot/config.py`, validated up front, clear missing-token error with a hint. |
 | §13 Logging | Stdlib logging via `rootbot/logging.py`; a redaction filter strips Bearer tokens and registered secrets from every record. |
 | §15 Code quality | `ruff` (format + lint) and `mypy` configured in `pyproject.toml` and enforced by `.github/workflows/ci.yml` on every push. |
+| §17 API reference | The full per-symbol [API Reference](/reference/api) is published. The standard tags the full reference set [Later]; the API reference was pulled forward from [Later] and delivered now. |
 | §21 Networking (core) | Timeouts explicit, retries bounded, failures mapped to typed errors; unknown payload fields never crash parsing (tested). |
 | §22 Middleware | `bot.use(...)` pipeline composing in registration order around dispatch; logging and rate-limit middleware included. |
 | §23 Lifecycle | `run()` / `start()` / `stop()`, `on_ready` / `on_shutdown` events, graceful KeyboardInterrupt handling; systemd `Restart=on-failure` in deployment. |
