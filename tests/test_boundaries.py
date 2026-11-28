@@ -1,0 +1,141 @@
+import ast
+import importlib
+import inspect
+import json
+import subprocess
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+sys.modules.setdefault("livekit", types.ModuleType("livekit"))
+sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+PUBLIC_MODULES = [
+    "rootbot",
+    "rootbot.bot",
+    "rootbot.cache",
+    "rootbot.client",
+    "rootbot.config",
+    "rootbot.converters",
+    "rootbot.errors",
+    "rootbot.logging",
+    "rootbot.middleware",
+    "rootbot.models",
+    "rootbot.music",
+    "rootbot.testing",
+    "rootbot.text",
+    "rootbot.voice",
+]
+PRIVATE_MODULES = {"rootbot.wire", "rootbot.chat"}
+
+
+def _public_all(module_name):
+    module = importlib.import_module(module_name)
+    return list(getattr(module, "__all__", []))
+
+
+def test_examples_use_only_public_api():
+    problems = []
+    public = {name: set(_public_all(name)) for name in PUBLIC_MODULES}
+    for path in sorted((REPO_ROOT / "examples").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.startswith("rootbot"):
+                        base = alias.name.split(".")
+                        module_name = ".".join(base[:2])
+                        if module_name in PRIVATE_MODULES:
+                            problems.append(
+                                f"{path}:{node.lineno} imports private {alias.name}"
+                            )
+                        elif module_name not in public:
+                            problems.append(
+                                f"{path}:{node.lineno} imports non-public {alias.name}"
+                            )
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                if not node.module.startswith("rootbot"):
+                    continue
+                if node.module in PRIVATE_MODULES:
+                    problems.append(
+                        f"{path}:{node.lineno} imports private {node.module}"
+                    )
+                elif node.module not in public:
+                    problems.append(
+                        f"{path}:{node.lineno} imports non-public {node.module}"
+                    )
+                else:
+                    for alias in node.names:
+                        if alias.name not in public[node.module]:
+                            problems.append(
+                                f"{path}:{node.lineno} imports {alias.name} "
+                                f"which is not in {node.module}.__all__"
+                            )
+    assert not problems, "\n".join(problems)
+
+
+def test_bot_core_does_not_import_wire():
+    tree = ast.parse((REPO_ROOT / "rootbot" / "bot.py").read_text(encoding="utf-8"))
+    offenders = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            offenders.extend(
+                alias.name for alias in node.names if "wire" in alias.name.split(".")
+            )
+        elif (
+            isinstance(node, ast.ImportFrom)
+            and node.module
+            and "wire" in node.module.split(".")
+        ):
+            offenders.append(node.module)
+    assert not offenders, f"rootbot/bot.py imports wire directly: {offenders}"
+
+
+def current_surface():
+    surface = {}
+    for module_name in PUBLIC_MODULES:
+        module = importlib.import_module(module_name)
+        entries = {}
+        for name in sorted(getattr(module, "__all__", [])):
+            obj = getattr(module, name)
+            try:
+                entries[name] = f"{name}{inspect.signature(obj)}"
+            except (TypeError, ValueError):
+                entries[name] = name
+        surface[module_name] = entries
+    return surface
+
+
+def test_public_api_snapshot():
+    expected = json.loads(
+        (REPO_ROOT / "tests" / "api_surface.json").read_text(encoding="utf-8")
+    )
+    actual = current_surface()
+    assert actual == expected, (
+        "Public API changed: if deliberate, regenerate tests/api_surface.json "
+        "and note the change in the phase report"
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("script", "expected_line"),
+    [
+        ("test_framework.py", "ALL 82 checks passed"),
+        ("test_serve.py", "ALL 150 checks passed"),
+    ],
+)
+def test_standalone_suite_check_counts(script, expected_line):
+    result = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "tests" / script)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert expected_line in result.stdout
