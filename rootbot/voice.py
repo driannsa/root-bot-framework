@@ -1,5 +1,6 @@
 import array
 import asyncio
+import contextlib
 import math
 import os
 import struct
@@ -9,6 +10,8 @@ import time
 from typing import Any
 
 from livekit import rtc
+
+__all__ = ["Player", "scale_pcm"]
 
 SAMPLE_RATE = 48000
 CHANNELS = 1
@@ -155,10 +158,8 @@ class Player:
         self.set_paused(False)
         for proc in (self.proc, self.feed):
             if proc:
-                try:
+                with contextlib.suppress(Exception):
                     proc.kill()
-                except Exception:
-                    pass
         self.proc = None
         self.feed = None
 

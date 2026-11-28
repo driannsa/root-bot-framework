@@ -3,6 +3,8 @@ from typing import Any
 
 from rootbot.models import Channel, Community, Member, User
 
+__all__ = ["EntityCache"]
+
 
 class EntityCache:
     def __init__(self, maxsize: int = 1024):

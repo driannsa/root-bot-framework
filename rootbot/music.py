@@ -4,10 +4,11 @@ import re
 import subprocess
 import urllib.parse
 import urllib.request
-
 from typing import Any
 
 from rootbot.models import Track
+
+__all__ = ["Lavalink", "clean_query", "info_track", "youtube_id"]
 
 URL_RE = re.compile(r"https?://[^\s\]\)>\"']+")
 MD_LINK_RE = re.compile(r"^\[([^\]]*)\]\([^)]*\)\s*$")
@@ -120,11 +121,11 @@ class Lavalink:
         return None, []
 
     def search(self, query: str, limit: int = 5) -> list[Track]:
-        kind, tracks = self.resolve(query)
+        _kind, tracks = self.resolve(query)
         return tracks[:limit]
 
     def load(self, query: str) -> Track | None:
-        kind, tracks = self.resolve(query)
+        _kind, tracks = self.resolve(query)
         return tracks[0] if tracks else None
 
     def open_stream(self, video_id: str) -> subprocess.Popen[bytes]:

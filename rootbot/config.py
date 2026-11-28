@@ -5,6 +5,8 @@ from typing import Any
 
 from rootbot.errors import ConfigError, TokenMissingError
 
+__all__ = ["BotConfig", "load_config", "load_token"]
+
 TOKEN_HINT = (
     "ROOT_TOKEN is not set: put it in the environment or in a .env file "
     "(see .env.example), or pass token= to Bot"
@@ -42,12 +44,13 @@ def parse_dotenv(path: str | None) -> dict[str, str]:
     values: dict[str, str] = {}
     if not path or not os.path.exists(path):
         return values
-    for line in open(path):
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        values[key.strip()] = value.strip().strip('"').strip("'")
+    with open(path) as fh:
+        for line in fh:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            values[key.strip()] = value.strip().strip('"').strip("'")
     return values
 
 
@@ -81,7 +84,8 @@ def load_config(env_file: str | None = None, json_file: str | None = None) -> Bo
     if json_file:
         if not os.path.exists(json_file):
             raise ConfigError(f"config file not found: {json_file}")
-        data = json.load(open(json_file))
+        with open(json_file) as fh:
+            data = json.load(fh)
     known = {
         "prefix",
         "community_id",

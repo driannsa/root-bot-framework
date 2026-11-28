@@ -1,5 +1,7 @@
 DEFAULT_LIMIT = 2000
 
+__all__ = ["split_message"]
+
 
 def split_message(text: str, limit: int = DEFAULT_LIMIT) -> list[str]:
     if limit < 1:

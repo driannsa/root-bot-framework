@@ -1,3 +1,13 @@
+__all__ = [
+    "convert",
+    "parse_bool",
+    "parse_duration",
+    "parse_float",
+    "parse_int",
+    "parse_str",
+]
+
+
 import re
 
 from rootbot.errors import ConversionError

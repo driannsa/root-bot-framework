@@ -1,12 +1,15 @@
 import logging
 import time
 from collections import deque
-from typing import TYPE_CHECKING, Awaitable, Callable
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING
 
 from rootbot.logging import get_logger
 
 if TYPE_CHECKING:
     from rootbot.bot import Context
+
+__all__ = ["logging_middleware", "rate_limit_middleware"]
 
 NextFn = Callable[[], Awaitable[object]]
 Middleware = Callable[["Context", NextFn], Awaitable[object]]

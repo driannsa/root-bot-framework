@@ -1,5 +1,14 @@
 from rootbot.models import Channel, Community, Message, VoiceMember
 
+__all__ = [
+    "FakeClock",
+    "FakeRootApi",
+    "fake_channel",
+    "fake_community",
+    "fake_message",
+    "fake_voice_member",
+]
+
 
 class FakeClock:
     def __init__(self, start: float = 1000.0):

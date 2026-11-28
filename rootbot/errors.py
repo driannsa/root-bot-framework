@@ -1,3 +1,14 @@
+__all__ = [
+    "APIError",
+    "AuthError",
+    "ConfigError",
+    "ConversionError",
+    "NotFoundError",
+    "RootBotError",
+    "TokenMissingError",
+]
+
+
 class RootBotError(Exception):
     pass
 

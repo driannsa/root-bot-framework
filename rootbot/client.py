@@ -3,11 +3,13 @@ import random
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
 from rootbot import wire
 from rootbot.errors import APIError, AuthError, NotFoundError
+
+__all__ = ["RetryPolicy", "RootApi"]
 from rootbot.logging import get_logger, register_secret
 from rootbot.models import Channel, Community, Message, VoiceMember
 

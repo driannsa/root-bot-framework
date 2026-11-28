@@ -1,6 +1,17 @@
 from dataclasses import dataclass, field, fields
 from typing import Any, Self, cast
 
+__all__ = [
+    "Channel",
+    "Community",
+    "Member",
+    "Message",
+    "Role",
+    "Track",
+    "User",
+    "VoiceMember",
+]
+
 
 class DictBridge:
     def __getitem__(self, key: str) -> Any:

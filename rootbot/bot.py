@@ -1,7 +1,9 @@
 import asyncio
+import contextlib
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 from rootbot.cache import EntityCache
 from rootbot.chat import ChatWatcher
@@ -15,6 +17,8 @@ from rootbot.models import Channel, Community, Member, Message, User
 from rootbot.text import split_message
 
 log = get_logger("rootbot.bot")
+
+__all__ = ["Bot", "Command", "Context"]
 
 EVENTS = (
     "on_ready",
@@ -229,10 +233,8 @@ class Bot:
         self._register_command("help", _help, "Show this help", "", 0.0, (), False)
 
     def get_self(self) -> tuple[str | None, str | None]:
-        try:
+        with contextlib.suppress(Exception):
             self.api.get_self()
-        except Exception:
-            pass
         return self.self_id, self.self_name
 
     async def say(self, container_id: str, text: str) -> str | None:
@@ -343,13 +345,15 @@ class Bot:
             return False
         if cmd.owner_only and message.user_id != self.config.owner_id:
             log.info(
-                f"serve: owner-only command {prefix}{name} refused for {message.user_id}"
+                f"serve: owner-only command {prefix}{name} refused "
+                f"for {message.user_id}"
             )
             return False
         remaining = self._cooldown_blocked(cmd, ctx.author_id)
         if remaining > 0:
             log.info(
-                f"serve: command {prefix}{name} on cooldown for {message.user_id} ({remaining:.0f}s left)"
+                f"serve: command {prefix}{name} on cooldown for "
+                f"{message.user_id} ({remaining:.0f}s left)"
             )
             if self.config.cooldown_reply:
                 text = self.config.cooldown_reply.format(seconds=int(remaining) + 1)
@@ -454,7 +458,8 @@ class Bot:
                     primed = watcher.add_container(cid, comm_id)
                     comm_name = (fresh.get(comm_id) or {}).get("name")
                     log.info(
-                        f"serve: watch container {cid} ({names.get(cid)}) [{comm_name}] primed {primed}"
+                        f"serve: watch container {cid} ({names.get(cid)}) "
+                        f"[{comm_name}] primed {primed}"
                     )
 
     async def poll_presence_once(self) -> list[tuple[str, Any]]:
@@ -504,13 +509,16 @@ class Bot:
         self.watcher = ChatWatcher(api, self.container_map(), self.self_id)
         primed = self.watcher.prime()
         log.info(
-            f"serve: self={self.self_id} discovery={source} watching {len(self.watcher.containers)} containers in {len(self.communities)} communities, primed {primed} messages"
+            f"serve: self={self.self_id} discovery={source} watching "
+            f"{len(self.watcher.containers)} containers in "
+            f"{len(self.communities)} communities, primed {primed} messages"
         )
         for cid, info in self.communities.items():
             log.info(f"serve: community {info.get('name')} ({cid})")
             for channel in info.get("channels", []):
                 log.info(
-                    f"serve: watch container {channel.id} ({channel.name}) [{info.get('name')}]"
+                    f"serve: watch container {channel.id} ({channel.name}) "
+                    f"[{info.get('name')}]"
                 )
         await self.emit("on_ready", self)
         self.running = True
@@ -544,7 +552,5 @@ class Bot:
         self.running = False
 
     def run(self) -> None:
-        try:
+        with contextlib.suppress(KeyboardInterrupt):
             asyncio.run(self.start())
-        except KeyboardInterrupt:
-            pass

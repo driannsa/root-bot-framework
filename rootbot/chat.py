@@ -7,10 +7,7 @@ from rootbot.models import Message
 def _as_message(
     raw: Message | dict[str, Any], container_id: str, community_id: str
 ) -> Message:
-    if isinstance(raw, Message):
-        msg = raw
-    else:
-        msg = Message.from_dict(raw)
+    msg = raw if isinstance(raw, Message) else Message.from_dict(raw)
     msg.container_id = container_id
     msg.community_id = community_id
     return msg

@@ -2,6 +2,14 @@ import logging
 import re
 import sys
 
+__all__ = [
+    "RedactionFilter",
+    "configure_logging",
+    "get_logger",
+    "redact",
+    "register_secret",
+]
+
 _BEARER_RE = re.compile(r"Bearer\s+[A-Za-z0-9._\-+/=]+")
 _SECRETS: list[str] = []
 _configured = False
