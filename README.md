@@ -1,9 +1,10 @@
 # rootbot — a headless bot framework for Root
 
-A reusable framework for running a normal Root (rootapp.com) user account
-headlessly as a bot: Bearer-token auth over grpc-web, polled text-chat
-commands, and LiveKit voice — plus a complete music bot built on it as the
-reference example.
+A framework for building bots for Root (rootapp.com). It runs a normal
+user account headlessly as a bot: Bearer-token auth over grpc-web, polled
+text-chat commands, and LiveKit voice. A complete music bot built on the
+framework is included as the reference example — the framework itself is
+bot-agnostic.
 
 ## Architecture
 

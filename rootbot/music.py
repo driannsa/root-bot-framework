@@ -6,6 +6,23 @@ import urllib.parse
 import urllib.request
 
 
+URL_RE = re.compile(r"https?://[^\s\]\)>\"']+")
+MD_LINK_RE = re.compile(r"^\[([^\]]*)\]\([^)]*\)\s*$")
+
+
+def clean_query(text):
+    if not text:
+        return text
+    text = text.strip()
+    match = URL_RE.search(text)
+    if match:
+        return match.group(0)
+    md = MD_LINK_RE.match(text)
+    if md:
+        return md.group(1).strip()
+    return text
+
+
 def youtube_id(url):
     parsed = urllib.parse.urlparse(url)
     host = parsed.netloc.lower()
@@ -71,6 +88,7 @@ class Lavalink:
             return json.load(r)
 
     def resolve(self, query):
+        query = clean_query(query)
         if youtube_id(query) or query.startswith("http"):
             identifier = query
         else:

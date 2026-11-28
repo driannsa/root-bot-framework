@@ -343,11 +343,12 @@ class FakePlayer:
         self.gain = 1.0
         self.paused = False
         self.played = []
+        self.last_elapsed = 999.0
 
-    def stream_feed(self, feed):
+    def stream_feed(self, feed, seek=0):
         return feed
 
-    def stream_ytdlp(self, url):
+    def stream_ytdlp(self, url, seek=0):
         return url
 
     async def play_process(self, proc):
@@ -358,6 +359,24 @@ class FakePlayer:
 
     async def disconnect(self):
         pass
+
+
+class ScriptedPlayer(FakePlayer):
+    def __init__(self, elapsed_seq, bot=None, interrupt_on=None, stop_on=None):
+        super().__init__()
+        self.elapsed_seq = list(elapsed_seq)
+        self.bot = bot
+        self.interrupt_on = interrupt_on
+        self.stop_on = stop_on
+
+    async def play_process(self, proc):
+        self.played.append(proc)
+        self.last_elapsed = self.elapsed_seq.pop(0) if self.elapsed_seq else 0.0
+        if self.interrupt_on is not None and len(self.played) == self.interrupt_on:
+            self.bot.interrupted = True
+        if self.stop_on is not None and len(self.played) == self.stop_on:
+            self.bot.interrupted = True
+            self.bot.leave_now = True
 
 
 def test_playback_loop_autoplay():
@@ -377,7 +396,7 @@ def test_playback_loop_autoplay():
 
     orig = with_resolve(bot, fake_resolve)
     orig_open = bot_module.open_stream
-    bot_module.open_stream = lambda player, url: url
+    bot_module.open_stream = lambda player, url, seek=0: url
     try:
         bot.queue = [bot.make_item(track("vSeed"), {"container_id": TA})]
         asyncio.run(bot.playback_loop())
@@ -416,7 +435,7 @@ def test_playback_loop_stop_suppresses_autoplay():
     bot.player = StopPlayer()
     orig = with_resolve(bot, fake_resolve)
     orig_open = bot_module.open_stream
-    bot_module.open_stream = lambda player, url: url
+    bot_module.open_stream = lambda player, url, seek=0: url
     try:
         bot.queue = [bot.make_item(track("vSeed"), {"container_id": TA})]
         asyncio.run(bot.playback_loop())
@@ -759,6 +778,207 @@ def test_dashboard_throttle():
     check("dash no repeat edit", len(w.edits) == 1)
 
 
+def test_clean_query_root_links():
+    from rootbot.music import Lavalink, clean_query, youtube_id
+
+    wrapped = "[https://youtu.be/EvyCnYHYwXk?si=YWajey27H7EUC8p2](root://external/0)"
+    check(
+        "clean wrapped youtu.be",
+        clean_query(wrapped)
+        == "https://youtu.be/EvyCnYHYwXk?si=YWajey27H7EUC8p2",
+    )
+    check("clean wrapped video id", youtube_id(clean_query(wrapped)) == "EvyCnYHYwXk")
+    bare = "https://youtu.be/YmHZl03a_Yo?si=ZpN5q6t5dqMoTUYc"
+    check("clean bare youtu.be si", clean_query(bare) == bare)
+    wrapped_watch = "[https://www.youtube.com/watch?v=dQw4w9WgXcQ&si=abc](root://external/0)"
+    check(
+        "clean wrapped watch",
+        clean_query(wrapped_watch)
+        == "https://www.youtube.com/watch?v=dQw4w9WgXcQ&si=abc",
+    )
+    check(
+        "clean wrapped watch id",
+        youtube_id(clean_query(wrapped_watch)) == "dQw4w9WgXcQ",
+    )
+    bracket_search = "never gonna [give] you up"
+    check("clean bracket search untouched", clean_query(bracket_search) == bracket_search)
+    check("clean plain search untouched", clean_query("lofi beats") == "lofi beats")
+
+    seen = []
+    ll = Lavalink(password="x")
+
+    def fake_fetch(identifier):
+        seen.append(identifier)
+        return {
+            "loadType": "track",
+            "data": {
+                "encoded": "x",
+                "info": {
+                    "uri": "https://www.youtube.com/watch?v=EvyCnYHYwXk",
+                    "title": "T",
+                    "length": 1000,
+                    "author": "A",
+                },
+            },
+        }
+
+    ll.fetch = fake_fetch
+    kind, tracks = ll.resolve(wrapped)
+    check(
+        "resolve wrapped hits raw url",
+        seen == ["https://youtu.be/EvyCnYHYwXk?si=YWajey27H7EUC8p2"],
+    )
+    check("resolve wrapped returns track", kind == "track" and len(tracks) == 1)
+    seen.clear()
+    ll.resolve(bracket_search)
+    check("resolve bracket search stays search", seen == ["ytsearch:" + bracket_search])
+
+
+def test_cmd_play_wrapped_url():
+    api = FakeServeApi()
+    bot = make_bot(api)
+    bot.watcher = StubWatcher()
+    bot.player = object()
+    bot.kick_playback = lambda: None
+    seen = []
+    orig = bot_module.lavalink_resolve
+
+    def fake_resolve(q):
+        seen.append(q)
+        return "track", [track("EvyCnYHYwXk", "Pipe")]
+
+    bot_module.lavalink_resolve = fake_resolve
+    try:
+        msg = {"user_id": USER, "container_id": TA, "community_id": CA}
+        asyncio.run(
+            bot.cmd_play(
+                msg,
+                "[https://youtu.be/EvyCnYHYwXk?si=YWajey27H7EUC8p2](root://external/0)",
+            )
+        )
+    finally:
+        bot_module.lavalink_resolve = orig
+    check(
+        "cmd_play wrapped resolves clean url",
+        seen == ["https://youtu.be/EvyCnYHYwXk?si=YWajey27H7EUC8p2"],
+    )
+    check(
+        "cmd_play wrapped enqueues",
+        len(bot.queue) == 1 and bot.queue[0]["title"] == "Pipe",
+    )
+    check(
+        "cmd_play wrapped no error reply",
+        all("Could not find" not in t for _c, t in bot.watcher.sent),
+    )
+
+
+def run_scripted(elapsed_seq, interrupt_on=None, stop_on=None, duration=200000):
+    api = FakeServeApi()
+    bot = make_bot(api)
+    bot.watcher = StubWatcher()
+    bot.schedule_idle_leave = lambda: None
+    player = ScriptedPlayer(
+        elapsed_seq, bot=bot, interrupt_on=interrupt_on, stop_on=stop_on
+    )
+    bot.player = player
+    seeks = []
+    orig_open = bot_module.open_stream
+
+    def fake_open(p, url, seek=0):
+        seeks.append(seek)
+        return url
+
+    bot_module.open_stream = fake_open
+    try:
+        item = bot.make_item(
+            {"title": "T", "url": "https://www.youtube.com/watch?v=vT",
+             "duration": duration, "author": "A"},
+            {"container_id": TA},
+        )
+        bot.queue = [item]
+        asyncio.run(bot.playback_loop())
+    finally:
+        bot_module.open_stream = orig_open
+    return bot, player, seeks
+
+
+def test_early_eof_resume_completes():
+    bot, player, seeks = run_scripted([80, 130])
+    check("early eof resumes once with seek", seeks == [0, 80])
+    check("early eof resumed track completes", len(player.played) == 2)
+    check("early eof resume drains queue", bot.current is None and not bot.queue)
+
+
+def test_early_eof_twice_advances():
+    bot, player, seeks = run_scripted([80, 10])
+    check("early eof twice seeks", seeks == [0, 80])
+    check("early eof twice stops after resume", len(player.played) == 2)
+    check("early eof twice advances", bot.current is None and not bot.queue)
+
+
+def test_eof_near_end_is_natural():
+    bot, player, seeks = run_scripted([190])
+    check("eof at 95pct no resume", seeks == [0] and len(player.played) == 1)
+    check("eof at 95pct advances", bot.current is None and not bot.queue)
+
+
+def test_skip_never_resumes():
+    bot, player, seeks = run_scripted([50], interrupt_on=1)
+    check("skip no resume", seeks == [0] and len(player.played) == 1)
+    check("skip advances", bot.current is None and not bot.queue)
+
+
+def test_stop_never_resumes():
+    bot, player, seeks = run_scripted([50], stop_on=1)
+    check("stop no resume", seeks == [0] and len(player.played) == 1)
+    check("stop leaves voice after early end", bot.player is None)
+
+
+def test_open_stream_passes_seek():
+    from rootbot.music import Lavalink
+
+    class SeekPlayer:
+        def __init__(self):
+            self.calls = []
+
+        def stream_feed(self, feed, seek=0):
+            self.calls.append(("feed", feed, seek))
+            return "pcm-feed"
+
+        def stream_ytdlp(self, url, seek=0):
+            self.calls.append(("ytdlp", url, seek))
+            return "pcm-ytdlp"
+
+    orig = bot_module.lavalink
+    ll = Lavalink(password="x")
+    ll.open_stream = lambda vid: "feed-" + vid
+    bot_module.lavalink = ll
+    try:
+        p = SeekPlayer()
+        out = bot_module.open_stream(
+            p, "https://www.youtube.com/watch?v=abc123", seek=42
+        )
+        check("open_stream feed seek", out == "pcm-feed")
+        check(
+            "open_stream feed seek args",
+            p.calls == [("feed", "feed-abc123", 42)],
+        )
+        bot_module.lavalink = Lavalink(password="x")
+        bot_module.lavalink.password_file = "/nonexistent"
+        import os as _os
+
+        _os.environ.pop("LAVALINK_PASSWORD", None)
+        p2 = SeekPlayer()
+        out2 = bot_module.open_stream(p2, "https://example.com/song.mp3", seek=7)
+        check("open_stream ytdlp seek", out2 == "pcm-ytdlp")
+        check(
+            "open_stream ytdlp seek args",
+            p2.calls == [("ytdlp", "https://example.com/song.mp3", 7)],
+        )
+    finally:
+        bot_module.lavalink = orig
+
+
 def main():
     test_list_communities_parse()
     test_watcher_multi_community()
@@ -784,6 +1004,14 @@ def main():
     test_dashboard_adopt_new_format()
     test_dashboard_pin_failure()
     test_dashboard_throttle()
+    test_clean_query_root_links()
+    test_cmd_play_wrapped_url()
+    test_early_eof_resume_completes()
+    test_early_eof_twice_advances()
+    test_eof_near_end_is_natural()
+    test_skip_never_resumes()
+    test_stop_never_resumes()
+    test_open_stream_passes_seek()
     print(f"ALL {len(passed)} checks passed")
 
 

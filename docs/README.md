@@ -1,9 +1,9 @@
 ---
 title: "RootBot Framework — Headless Bot Framework for Root"
-description: "Run a normal Root user account headlessly as a bot: chat commands, LiveKit voice and a complete music bot for the Root app. No paid bot slot, no app store."
+description: "A framework for building bots for Root: run a normal user account headlessly — chat commands, LiveKit voice, and more, with a complete music bot included as the reference example. No paid bot slot, no app store."
 type: home
 heroText: RootBot Framework
-tagline: Run a normal Root user account headlessly as a bot — chat commands, LiveKit voice, and a full music bot. No bot slot required.
+tagline: A framework for building bots for Root — run a normal user account headlessly, with a full music bot as the reference example. No bot slot required.
 actions:
   - text: Get Started
     link: /guide/
@@ -20,8 +20,8 @@ features:
     details: A SessionCreate call returns a LiveKit room URL and JWT. The bot joins as a normal participant and publishes a mic track fed by ffmpeg-decoded PCM.
   - title: YouTube that actually works
     details: Direct YouTube access from a server IP is bot-checked and SABR-flagged. A Lavalink sidecar with the youtube-source plugin (TV client + OAuth) does all fetching instead.
-  - title: A complete music bot included
-    details: Queue, search picker, playlists, smart shuffle, autoplay, loop modes, follow-me voice joins, and embed-style text cards — built only on the public library API.
+  - title: Reference example — a complete music bot
+    details: Queue, search picker, playlists, smart shuffle, autoplay, loop modes, follow-me voice joins, and TUI text cards — built only on the public library API, to show what the framework can do.
   - title: Multi-community by default
     details: The bot discovers every community the account belongs to (ListMine), watches all their channels, rescans every 60 seconds, and follows each command author into their own voice channel.
 footer: Use a throwaway alt account only — Root's Terms of Use ban automated use. See the Limits page.

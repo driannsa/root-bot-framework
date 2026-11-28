@@ -46,6 +46,7 @@ class Player:
         self.play_started = None
         self.pause_accum = 0.0
         self.pause_began = None
+        self.last_elapsed = 0.0
 
     async def connect(self):
         await self.room.connect(self.url, self.jwt)
@@ -111,22 +112,27 @@ class Player:
                     rtc.AudioFrame(data, SAMPLE_RATE, CHANNELS, SAMPLES_PER_FRAME)
                 )
         finally:
+            self.last_elapsed = self.played_seconds()
             self.play_started = None
             self.paused = False
             self.pause_began = None
 
-    def to_pcm(self, source_stdout):
+    def to_pcm(self, source_stdout, seek=0):
+        args = ["ffmpeg", "-i", "pipe:0"]
+        if seek and seek > 0:
+            args += ["-ss", f"{seek:.2f}"]
+        args += ["-f", "s16le", "-ar", str(SAMPLE_RATE),
+                 "-ac", str(CHANNELS), "pipe:1"]
         return subprocess.Popen(
-            ["ffmpeg", "-i", "pipe:0", "-f", "s16le", "-ar", str(SAMPLE_RATE),
-             "-ac", str(CHANNELS), "pipe:1"],
+            args,
             stdin=source_stdout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         )
 
-    def stream_feed(self, feed_proc):
+    def stream_feed(self, feed_proc, seek=0):
         self.feed = feed_proc
-        return self.to_pcm(feed_proc.stdout)
+        return self.to_pcm(feed_proc.stdout, seek=seek)
 
-    def stream_ytdlp(self, url):
+    def stream_ytdlp(self, url, seek=0):
         ytdlp_bin = os.path.join(os.path.dirname(sys.executable), "yt-dlp")
         if not os.path.exists(ytdlp_bin):
             ytdlp_bin = "yt-dlp"
@@ -135,7 +141,7 @@ class Player:
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         )
         self.feed = ytdlp
-        return self.to_pcm(ytdlp.stdout)
+        return self.to_pcm(ytdlp.stdout, seek=seek)
 
     def stop_current(self):
         self.set_paused(False)

@@ -22,12 +22,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: docs/package-lock.json
+      - name: Generate the Open Graph image
+        run: |
+          pip install pillow
+          python3 scripts/make-og.py
       - name: Install and build
         working-directory: docs
         run: |
-          npm ci
+          npm install
           npm run docs:build
       - uses: actions/configure-pages@v5
         with:

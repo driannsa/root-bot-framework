@@ -6,7 +6,7 @@ import time
 
 from rootbot.chat import ChatWatcher
 from rootbot.client import RootApi
-from rootbot.music import Lavalink, youtube_id
+from rootbot.music import Lavalink, clean_query, youtube_id
 from rootbot.voice import Player
 
 lavalink = Lavalink.from_env()
@@ -20,11 +20,11 @@ def lavalink_search(query, limit=5):
     return lavalink.search(query, limit)
 
 
-def open_stream(player, url):
+def open_stream(player, url, seek=0):
     video_id = youtube_id(url)
     if video_id and lavalink.available():
-        return player.stream_feed(lavalink.open_stream(video_id))
-    return player.stream_ytdlp(url)
+        return player.stream_feed(lavalink.open_stream(video_id), seek=seek)
+    return player.stream_ytdlp(url, seek=seek)
 
 HELP_TEXT = (
     "Commands: !play <url or search>, !pause, !resume, !skip, !stop, !queue, "
@@ -409,11 +409,47 @@ class ServeBot:
                 self.history = self.history[-HISTORY_KEEP:]
                 await self.ensure_voice()
                 await self.say(item["container_id"], self.np_card(item, 0))
+                duration_s = item["duration"] / 1000 if item.get("duration") else None
+                dur_label = f"{duration_s:.0f}s" if duration_s else "unknown"
+                print(
+                    f"serve: track start: {item['title']} ({dur_label})",
+                    flush=True,
+                )
                 while True:
-                    self.interrupted = False
-                    proc = open_stream(self.player, item["url"])
-                    await self.player.play_process(proc)
-                    if self.interrupted:
+                    resumed = False
+                    offset = 0.0
+                    played = 0.0
+                    reason = "natural"
+                    while True:
+                        self.interrupted = False
+                        proc = open_stream(self.player, item["url"], seek=offset)
+                        await self.player.play_process(proc)
+                        played = offset + self.player.last_elapsed
+                        if self.interrupted:
+                            reason = "stopped" if self.leave_now else "skipped"
+                            break
+                        if (
+                            duration_s
+                            and played < duration_s * 0.9
+                            and not resumed
+                        ):
+                            resumed = True
+                            offset = played
+                            print(
+                                f"serve: track early-eof: {item['title']} at "
+                                f"{played:.0f}s of {dur_label}, resuming once",
+                                flush=True,
+                            )
+                            continue
+                        if duration_s and played < duration_s * 0.9:
+                            reason = "early-eof"
+                        break
+                    print(
+                        f"serve: track end: {item['title']} played "
+                        f"{played:.0f}s of {dur_label} reason={reason}",
+                        flush=True,
+                    )
+                    if reason in ("skipped", "stopped"):
                         break
                     if self.loop_mode == "track":
                         continue
@@ -455,6 +491,7 @@ class ServeBot:
         if not arg:
             await self.say(cid, "Usage: !play <youtube url or search terms>")
             return
+        arg = clean_query(arg)
         if youtube_id(arg) or arg.startswith("http"):
             kind, tracks = await run_blocking(lavalink_resolve, arg)
             if not tracks:

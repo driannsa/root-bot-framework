@@ -57,7 +57,7 @@ export default defineUserConfig({
   lang: 'en-US',
   title: 'RootBot Framework',
   description:
-    'A headless bot framework for Root: run a normal user account as a bot — Bearer-token grpc-web auth, polled chat commands, LiveKit voice, and a full music bot.',
+    'A framework for building bots for Root: run a normal user account headlessly as a bot — Bearer-token grpc-web auth, polled chat commands, LiveKit voice — with a full music bot included as the reference example.',
   base: BASE,
 
   head: [
