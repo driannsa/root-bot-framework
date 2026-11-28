@@ -131,6 +131,7 @@ export default defineUserConfig({
           text: 'Guide',
           items: [
             { text: 'Getting Started', link: '/guide/' },
+            { text: 'Write Your Own Bot', link: '/guide/write-your-own-bot' },
             { text: 'Token Capture', link: '/guide/token-capture' },
             { text: 'Lavalink', link: '/guide/lavalink' },
             { text: 'Configuration', link: '/guide/configuration' },
@@ -147,6 +148,7 @@ export default defineUserConfig({
             { text: 'Architecture', link: '/reference/architecture' },
             { text: 'Library', link: '/reference/library' },
             { text: 'Music Bot', link: '/reference/musicbot' },
+            { text: 'Standards', link: '/reference/standards' },
           ],
         },
       ],

@@ -5,12 +5,13 @@ import subprocess
 import urllib.parse
 import urllib.request
 
+from rootbot.models import Track
 
 URL_RE = re.compile(r"https?://[^\s\]\)>\"']+")
 MD_LINK_RE = re.compile(r"^\[([^\]]*)\]\([^)]*\)\s*$")
 
 
-def clean_query(text):
+def clean_query(text: str | None) -> str | None:
     if not text:
         return text
     text = text.strip()
@@ -23,7 +24,7 @@ def clean_query(text):
     return text
 
 
-def youtube_id(url):
+def youtube_id(url: str) -> str | None:
     parsed = urllib.parse.urlparse(url)
     host = parsed.netloc.lower()
     if "youtu.be" in host:
@@ -38,27 +39,31 @@ def youtube_id(url):
     return None
 
 
-def info_track(track):
+def info_track(track: dict | None) -> Track | None:
     info = (track or {}).get("info") or {}
     if not info.get("uri"):
         return None
-    return {
-        "title": info.get("title") or info["uri"],
-        "url": info["uri"],
-        "duration": info.get("length"),
-        "author": info.get("author"),
-    }
+    return Track(
+        title=info.get("title") or info["uri"],
+        url=info["uri"],
+        duration=info.get("length"),
+        author=info.get("author"),
+    )
 
 
 class Lavalink:
-    def __init__(self, base_url="http://127.0.0.1:2333", password=None,
-                 password_file="/root/lavalink/PASSWORD.txt"):
+    def __init__(
+        self,
+        base_url: str = "http://127.0.0.1:2333",
+        password: str | None = None,
+        password_file: str | None = "/root/lavalink/PASSWORD.txt",
+    ):
         self.base_url = base_url.rstrip("/")
         self._password = password
         self.password_file = password_file
 
     @classmethod
-    def from_env(cls):
+    def from_env(cls) -> "Lavalink":
         return cls(
             base_url=os.environ.get("LAVALINK_BASE", "http://127.0.0.1:2333"),
             password_file=os.environ.get(
@@ -66,7 +71,7 @@ class Lavalink:
             ),
         )
 
-    def password(self):
+    def password(self) -> str:
         if self._password:
             return self._password
         env = os.environ.get("LAVALINK_PASSWORD", "").strip()
@@ -76,19 +81,22 @@ class Lavalink:
             return open(self.password_file).read().strip()
         return ""
 
-    def available(self):
+    def available(self) -> bool:
         return bool(self.password())
 
-    def fetch(self, identifier):
-        url = self.base_url + "/v4/loadtracks?identifier=" + urllib.parse.quote(
-            identifier, safe=""
+    def fetch(self, identifier: str) -> dict:
+        url = (
+            self.base_url
+            + "/v4/loadtracks?identifier="
+            + urllib.parse.quote(identifier, safe="")
         )
         req = urllib.request.Request(url, headers={"Authorization": self.password()})
         with urllib.request.urlopen(req, timeout=30) as r:
-            return json.load(r)
+            data = json.load(r)
+        return data if isinstance(data, dict) else {}
 
-    def resolve(self, query):
-        query = clean_query(query)
+    def resolve(self, query: str) -> tuple[str | None, list]:
+        query = clean_query(query) or ""
         if youtube_id(query) or query.startswith("http"):
             identifier = query
         else:
@@ -103,21 +111,29 @@ class Lavalink:
             tracks = [t for t in (info_track(x) for x in payload) if t]
             return "search", tracks
         if load_type == "playlist":
-            tracks = [t for t in (info_track(x) for x in payload.get("tracks") or []) if t]
+            tracks = [
+                t for t in (info_track(x) for x in payload.get("tracks") or []) if t
+            ]
             return "playlist", tracks
         return None, []
 
-    def search(self, query, limit=5):
+    def search(self, query: str, limit: int = 5) -> list:
         kind, tracks = self.resolve(query)
         return tracks[:limit]
 
-    def load(self, query):
+    def load(self, query: str) -> Track | None:
         kind, tracks = self.resolve(query)
         return tracks[0] if tracks else None
 
-    def open_stream(self, video_id):
+    def open_stream(self, video_id: str) -> subprocess.Popen:
         return subprocess.Popen(
-            ["curl", "-s", "-H", "Authorization: " + self.password(),
-             self.base_url + "/youtube/stream/" + video_id],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            [
+                "curl",
+                "-s",
+                "-H",
+                "Authorization: " + self.password(),
+                self.base_url + "/youtube/stream/" + video_id,
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
         )

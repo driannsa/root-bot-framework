@@ -1,71 +1,88 @@
+from rootbot.client import RootApi
+from rootbot.models import Message
+
+
+def _as_message(raw: Message | dict, container_id: str, community_id: str) -> Message:
+    if isinstance(raw, Message):
+        msg = raw
+    else:
+        msg = Message.from_dict(raw)
+    msg.container_id = container_id
+    msg.community_id = community_id
+    return msg
+
+
 class ChatWatcher:
-    def __init__(self, api, containers, self_id):
+    def __init__(self, api: RootApi, containers: dict, self_id: str | None):
         self.api = api
         self.containers = dict(containers)
         self.self_id = self_id
-        self.seen = set()
+        self.seen: set = set()
 
-    def _fetch(self, container_id, limit=20):
-        msgs = self.api.list_messages(
-            container_id, self.containers[container_id], limit=limit
-        )
-        for msg in msgs:
-            msg["community_id"] = self.containers[container_id]
-        return msgs
+    def _fetch(self, container_id: str, limit: int = 20) -> list[Message]:
+        community_id = self.containers[container_id]
+        raw = self.api.list_messages(container_id, community_id, limit=limit)
+        return [_as_message(m, container_id, community_id) for m in raw]
 
-    def fetch(self, container_id, limit=20):
+    def fetch(self, container_id: str, limit: int = 20) -> list[Message]:
         return self._fetch(container_id, limit)
 
-    def prime(self):
+    def prime(self) -> int:
         count = 0
         for cid in list(self.containers):
             count += self.prime_container(cid)
         return count
 
-    def prime_container(self, container_id):
+    def prime_container(self, container_id: str) -> int:
         count = 0
         for msg in self._fetch(container_id):
-            self.seen.add(msg["id"])
+            self.seen.add(msg.id)
             count += 1
         return count
 
-    def add_container(self, container_id, community_id):
+    def add_container(self, container_id: str, community_id: str) -> int:
         self.containers[container_id] = community_id
         return self.prime_container(container_id)
 
-    def remove_container(self, container_id):
+    def remove_container(self, container_id: str) -> None:
         self.containers.pop(container_id, None)
 
-    def poll(self):
+    def poll_all(self) -> list[Message]:
         fresh = []
         for cid in list(self.containers):
             for msg in self._fetch(cid):
-                if msg["id"] in self.seen:
+                if msg.id in self.seen:
                     continue
-                self.seen.add(msg["id"])
-                if msg["user_id"] == self.self_id:
+                self.seen.add(msg.id)
+                if msg.user_id == self.self_id:
                     continue
-                if not msg["content"]:
-                    continue
-                text = msg["content"].strip()
-                if not text.startswith("!") and not (len(text) == 1 and text.isdigit()):
+                if not msg.content:
                     continue
                 fresh.append(msg)
         fresh.reverse()
         return fresh
 
-    def send(self, container_id, text):
+    def poll(self) -> list[Message]:
+        fresh = []
+        for msg in self.poll_all():
+            text = msg.content.strip() if msg.content else ""
+            if not text.startswith("!") and not (len(text) == 1 and text.isdigit()):
+                continue
+            fresh.append(msg)
+        return fresh
+
+    def send(self, container_id: str, text: str) -> str | None:
         return self.api.send_message(container_id, self.containers[container_id], text)
 
-    def edit(self, container_id, message_id, text):
+    def edit(self, container_id: str, message_id: str, text: str) -> str | None:
         return self.api.edit_message(
             container_id, self.containers[container_id], message_id, text
         )
 
-    def pin(self, container_id, message_id):
+    def pin(self, container_id: str, message_id: str) -> bool:
         return self.api.pin_message(
             container_id, self.containers[container_id], message_id
         )
 
-    def pins(self, container_id):
+    def pins(self, container_id: str) -> list[Message]:
         return self.api.list_pins(container_id, self.containers[container_id])

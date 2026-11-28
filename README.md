@@ -6,22 +6,104 @@ text-chat commands, and LiveKit voice. A complete music bot built on the
 framework is included as the reference example — the framework itself is
 bot-agnostic.
 
+The engineering standard this codebase is built and reviewed against
+lives in [STANDARDS.md](STANDARDS.md); the docs carry a
+[done/deferred mapping](https://driannsa.github.io/root-bot-framework/reference/standards)
+for it.
+
 ## Architecture
 
+- `rootbot/bot.py` — `Bot`: the framework core. Owns the client,
+  multi-community discovery and the polling loop; `@bot.command`
+  decorator with typed `Context`, argument converters, per-user
+  cooldowns, aliases, owner-only commands and auto-generated help;
+  `@bot.event` hooks (`on_ready`, `on_message`, `on_voice_join` /
+  `on_voice_leave` via presence diffing, `on_tick`, `on_shutdown`);
+  a middleware pipeline around dispatch. Handler errors are contained —
+  the loop never dies from a command.
+- `rootbot/models.py` — typed dataclasses (`Message`, `Channel`,
+  `Community`, `User`, `Member`, `Role`, `VoiceMember`, `Track`) that
+  also support dict-style access.
+- `rootbot/errors.py` — `RootBotError` hierarchy (`AuthError`,
+  `APIError`, `NotFoundError`, `ConfigError`, `TokenMissingError`,
+  `ConversionError`).
+- `rootbot/config.py` — `BotConfig` + loading: `ROOT_TOKEN` from the
+  environment or a `.env` file, optional JSON config, validated.
+- `rootbot/client.py` — `RootApi`: authenticated calls to
+  api.rootapp.com (GetSelf, ListMine/GetExtended discovery, chat
+  List/Create/Edit/Delete/Pin, voice presence, SessionCreate), with
+  bounded retries (exponential backoff + jitter) on transient failures.
+- `rootbot/chat.py` — `ChatWatcher`: polls every watched channel,
+  primes a seen-ID set at startup, routes messages per community.
+- `rootbot/cache.py` — bounded LRU entity cache for users, channels,
+  communities and members.
+- `rootbot/middleware.py` — middleware pipeline support, with logging
+  and rate-limit middleware included.
+- `rootbot/converters.py` — argument converters (`5m` durations, int,
+  float, bool, raw string).
+- `rootbot/text.py` — long-message splitting (plain text only; the
+  framework never generates mention markup).
+- `rootbot/logging.py` — stdlib logging setup with a redaction filter
+  that strips Bearer tokens and registered secrets from log records.
+- `rootbot/testing.py` — `FakeRootApi` + `FakeClock` for writing bot
+  tests with no network and no sleeping.
 - `rootbot/wire.py` — minimal protobuf + grpc-web framing, GUID codec.
-- `rootbot/client.py` — `RootApi`: authenticated calls to api.rootapp.com
-  (GetSelf, ListMine/GetExtended discovery, chat List/Create, voice
-  presence, SessionCreate).
-- `rootbot/chat.py` — `ChatWatcher`: polls every watched channel, primes a
-  seen-ID set at startup, routes messages per community.
-- `rootbot/voice.py` — `Player`: joins the LiveKit room from a
-  SessionCreate reply and publishes a mic track fed by ffmpeg PCM, with
-  pause and volume.
 - `rootbot/music.py` — `Lavalink` client: track resolve/search and the
   audio stream endpoint of a Lavalink sidecar with the youtube-source
   plugin (direct YouTube access from a server IP does not work).
+- `rootbot/voice.py` — `Player`: joins the LiveKit room from a
+  SessionCreate reply and publishes a mic track fed by ffmpeg PCM, with
+  pause and volume. **Voice is an optional integration, not part of the
+  core Bot** — the core skeleton is voice-free; only the music example
+  uses this module.
 - `examples/musicbot/` — the music bot itself (serve loop + commands),
   written only against the library above.
+- `examples/echobot/`, `examples/modbot/` — minimal bots proving the
+  framework is not music-specific.
+
+## Build your first bot
+
+The whole framework in one file (`examples/echobot/echobot.py`):
+
+```python
+from rootbot.bot import Bot
+
+bot = Bot()
+
+
+@bot.event
+async def on_ready(bot):
+    print(f"echobot ready as {bot.self_id}")
+
+
+@bot.command("ping")
+async def ping(ctx):
+    await ctx.reply("pong")
+
+
+@bot.command("echo")
+async def echo(ctx):
+    await ctx.reply(ctx.args or "say what?")
+
+
+if __name__ == "__main__":
+    bot.run()
+```
+
+Run it with the alt's token in the environment:
+
+```bash
+ROOT_TOKEN=<token> python3 -m examples.echobot.echobot
+```
+
+`Bot()` reads the token from `ROOT_TOKEN` or a `.env` file, discovers
+every community the account belongs to, and polls them all. Commands
+get a typed `Context` (message, author, channel, community, parsed
+args, converters like `ctx.arg_duration(0)` for `5m`-style values).
+Add `brief=`/`usage=` to a command and the built-in `!help` lists it;
+add `cooldown=30` for a per-user cooldown; wrap dispatch with
+`bot.use(...)` middleware. Full tutorial:
+[Write your own bot](https://driannsa.github.io/root-bot-framework/guide/write-your-own-bot).
 
 ## Prerequisites
 
@@ -58,9 +140,18 @@ playing, and leaves after 5 idle minutes.
 
 ## Tests
 
-`python3 tests/test_serve.py` — stubbed suite (no network, no LiveKit),
-62 checks covering wire parsing of ListMine, watcher routing, follow-me,
-shuffle, autoplay, cards, and the playback loop.
+Two stubbed suites (no network, no LiveKit), 232 checks total:
+
+- `python3 tests/test_serve.py` — 150 checks: wire parsing of ListMine,
+  watcher routing, follow-me, shuffle, autoplay, cards, playback loop.
+- `python3 tests/test_framework.py` — 82 checks: converters, middleware
+  order/veto, cooldowns on a fake clock, auto-help, aliases, owner-only
+  commands, log redaction, client retries, the entity cache, unknown
+  payload fields, message splitting — written against
+  `rootbot.testing` (`FakeRootApi`, `FakeClock`).
+
+Quality gates (also in CI): `ruff format --check`, `ruff check`, and
+`mypy rootbot/` (strict-ish) all pass.
 
 ## Setting reference
 
@@ -83,6 +174,9 @@ as the discovery fallback seed. `communities` — fallback list of
 - Bearer token lifetime is unknown (hours at least). When it dies the log
   fills with poll errors; recapture and replace `ROOT_TOKEN`.
 - Chat is plain text only — a user account cannot send real embeds, so
-  the bot formats embed-style text cards instead.
+  the bot formats embed-style text cards instead. The framework only
+  ever sends plain text (it never generates mention markup), and long
+  replies are split automatically at `message_limit` (default 2000
+  chars; Root's real limit is unknown, so the default is conservative).
 - Root is pre-1.0 and changes fast; field numbers in `client.py` come
   from the 0.9.167 client and may need re-mapping after updates.

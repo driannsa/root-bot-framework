@@ -1,104 +1,209 @@
+import os
+import random
 import time
+import urllib.error
 import urllib.request
+from dataclasses import dataclass
+from typing import Callable
 
 from rootbot import wire
+from rootbot.errors import APIError, AuthError, NotFoundError
+from rootbot.logging import get_logger, register_secret
+from rootbot.models import Channel, Community, Message, VoiceMember
 
 API = "https://api.rootapp.com"
+REQUEST_TIMEOUT = 30
+TRANSIENT_STATUS = (429, 500, 502, 503, 504)
+
+log = get_logger("rootbot.client")
+
+
+@dataclass
+class RetryPolicy:
+    max_attempts: int = 3
+    base_delay: float = 0.5
+    max_delay: float = 8.0
+
+    def delay_for(self, attempt: int, rand: Callable[[], float]) -> float:
+        capped = min(self.max_delay, self.base_delay * (2.0 ** (attempt - 1)))
+        return capped * (0.5 + rand())
+
+
+def _payload_logging() -> bool:
+    return os.environ.get("ROOTBOT_LOG_PAYLOADS", "") not in ("", "0")
+
+
+def _parse_message(pkt: bytes, container_id: str) -> Message | None:
+    msg = Message(id="", container_id=container_id)
+    for mnum, mv in wire.try_parse(pkt) or []:
+        if mnum == 6 and isinstance(mv, bytes):
+            msg.id = wire.parse_guid(mv) or ""
+        elif mnum == 5 and isinstance(mv, bytes):
+            msg.user_id = wire.parse_guid(mv)
+        elif mnum == 10 and isinstance(mv, bytes):
+            msg.content = mv.decode("utf-8", "replace")
+    return msg if msg.id else None
 
 
 class RootApi:
-    def __init__(self, token):
+    def __init__(
+        self,
+        token: str,
+        retry: RetryPolicy | None = None,
+        sleep: Callable[[float], None] | None = None,
+        rand: Callable[[], float] | None = None,
+    ):
         self.token = token
+        self.retry = retry or RetryPolicy()
+        self._sleep = sleep or time.sleep
+        self._rand = rand or random.random
+        register_secret(token)
 
-    def call(self, service, method, payload):
-        req = urllib.request.Request(
-            f"{API}/root.{service}/{method}",
-            data=wire.grpc_frame(payload),
-            method="POST",
-            headers={
-                "Authorization": "Bearer " + self.token,
-                "Content-Type": "application/grpc-web",
-                "User-Agent": "grpc-dotnet/2.85.0",
-            },
-        )
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return wire.grpc_deframe(r.read())
+    def call(self, service: str, method: str, payload: bytes) -> bytes | None:
+        attempt = 0
+        while True:
+            attempt += 1
+            req = urllib.request.Request(
+                f"{API}/root.{service}/{method}",
+                data=wire.grpc_frame(payload),
+                method="POST",
+                headers={
+                    "Authorization": "Bearer " + self.token,
+                    "Content-Type": "application/grpc-web",
+                    "User-Agent": "grpc-dotnet/2.85.0",
+                },
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT) as r:
+                    body = r.read()
+                if _payload_logging():
+                    log.debug(
+                        f"api payload: {service}/{method} "
+                        f"{len(body)} bytes {body[:96].hex()}"
+                    )
+                return wire.grpc_deframe(body)
+            except urllib.error.HTTPError as e:
+                message = f"{service}/{method} failed: HTTP {e.code}"
+                if e.code in (401, 403):
+                    raise AuthError(message) from e
+                if e.code == 404:
+                    raise NotFoundError(
+                        message, status=e.code, service=service, method=method
+                    ) from e
+                if e.code not in TRANSIENT_STATUS or attempt >= self.retry.max_attempts:
+                    raise APIError(
+                        message, status=e.code, service=service, method=method
+                    ) from e
+                reason = f"HTTP {e.code}"
+            except urllib.error.URLError as e:
+                if attempt >= self.retry.max_attempts:
+                    raise APIError(
+                        f"{service}/{method} failed: {e.reason}",
+                        service=service,
+                        method=method,
+                    ) from e
+                reason = str(e.reason)
+            delay = self.retry.delay_for(attempt, self._rand)
+            log.warning(
+                f"api retry: {service}/{method} attempt {attempt} "
+                f"failed ({reason}); retrying in {delay:.2f}s"
+            )
+            self._sleep(delay)
 
-    def get_self(self):
+    def get_self(self) -> bytes | None:
         return self.call("UserGrpcService", "GetSelf", b"")
 
-    def self_id(self):
+    def self_id(self) -> str | None:
         resp = self.get_self()
-        for num, v in wire.try_parse(resp) or []:
+        for num, v in wire.try_parse(resp or b"") or []:
             if num == 10 and isinstance(v, bytes):
                 return wire.parse_guid(v)
         return None
 
-    def list_communities(self):
+    def list_communities(self) -> list[Community]:
         resp = self.call("CommunityGrpcService", "ListMine", b"")
         communities = []
-        for num, v in wire.try_parse(resp) or []:
+        for num, v in wire.try_parse(resp or b"") or []:
             if num != 10 or not isinstance(v, bytes):
                 continue
             for mnum, mv in wire.try_parse(v) or []:
                 if mnum != 10 or not isinstance(mv, bytes):
                     continue
-                comm = {"id": None, "name": None}
+                comm = Community(id="")
                 for fnum, fv in wire.try_parse(mv) or []:
                     if fnum == 3 and isinstance(fv, bytes):
-                        comm["id"] = wire.parse_guid(fv)
+                        comm.id = wire.parse_guid(fv) or ""
+                    elif fnum == 5 and isinstance(fv, bytes):
+                        comm.default_channel_id = wire.parse_guid(fv)
                     elif fnum == 6 and isinstance(fv, bytes):
-                        comm["name"] = fv.decode("utf-8", "replace")
-                if comm["id"]:
+                        comm.name = fv.decode("utf-8", "replace")
+                if comm.id:
                     communities.append(comm)
         return communities
 
-    def list_channels(self, community_id):
+    def list_channels(self, community_id: str) -> list[Channel]:
         payload = wire.field_bytes(10, wire.guid_message(community_id))
         resp = self.call("CommunityGrpcService", "GetExtended", payload)
         channels = []
-        for num, v in wire.try_parse(resp) or []:
+        for num, v in wire.try_parse(resp or b"") or []:
             if num != 19 or not isinstance(v, bytes):
                 continue
             for gnum, gv in wire.try_parse(v) or []:
                 if gnum != 15 or not isinstance(gv, bytes):
                     continue
-                ch = {"id": None, "name": None, "type": None, "members": []}
+                ch = Channel(id="", community_id=community_id)
                 for cnum, cv in wire.try_parse(gv) or []:
                     if cnum == 12 and isinstance(cv, bytes):
-                        ch["id"] = wire.parse_guid(cv)
+                        ch.id = wire.parse_guid(cv) or ""
                     elif cnum == 13 and isinstance(cv, bytes):
-                        ch["name"] = cv.decode("utf-8", "replace")
+                        ch.name = cv.decode("utf-8", "replace")
                     elif cnum == 16 and isinstance(cv, int):
-                        ch["type"] = cv
+                        ch.type = cv
                     elif cnum == 23 and isinstance(cv, bytes):
                         for mnum, mv in wire.try_parse(cv) or []:
                             if mnum == 5 and isinstance(mv, bytes):
                                 uid = wire.parse_guid(mv)
                                 if uid:
-                                    ch["members"].append(uid)
-                if ch["id"]:
+                                    ch.members.append(uid)
+                if ch.id:
                     channels.append(ch)
         return channels
 
-    def webrtc_members(self, community_id, container_id):
-        payload = (
-            wire.field_bytes(10, wire.guid_message(community_id))
-            + wire.field_bytes(11, wire.guid_message(container_id))
-        )
+    def webrtc_members(self, community_id: str, container_id: str) -> list[str]:
+        return [m.user_id for m in self.webrtc_presence(community_id, container_id)]
+
+    def webrtc_presence(
+        self, community_id: str, container_id: str
+    ) -> list[VoiceMember]:
+        payload = wire.field_bytes(
+            10, wire.guid_message(community_id)
+        ) + wire.field_bytes(11, wire.guid_message(container_id))
         resp = self.call("WebRtcGrpcService", "List", payload)
         members = []
-        for num, v in wire.try_parse(resp) or []:
+        for num, v in wire.try_parse(resp or b"") or []:
             if num != 11 or not isinstance(v, bytes):
                 continue
+            member = VoiceMember(
+                user_id="", channel_id=container_id, community_id=community_id
+            )
             for mnum, mv in wire.try_parse(v) or []:
                 if mnum == 4 and isinstance(mv, bytes):
-                    uid = wire.parse_guid(mv)
-                    if uid:
-                        members.append(uid)
+                    member.user_id = wire.parse_guid(mv) or ""
+                elif mnum == 6 and isinstance(mv, int):
+                    member.is_muted = bool(mv)
+                elif mnum == 8 and isinstance(mv, int):
+                    member.is_deafened = bool(mv)
+                elif mnum == 11 and isinstance(mv, int):
+                    member.is_screen = bool(mv)
+                elif mnum == 12 and isinstance(mv, int):
+                    member.is_video = bool(mv)
+            if member.user_id:
+                members.append(member)
         return members
 
-    def list_messages(self, container_id, community_id, limit=20):
+    def list_messages(
+        self, container_id: str, community_id: str, limit: int = 20
+    ) -> list[Message]:
         limit = max(10, min(50, limit))
         ts = wire.field_varint(1, int(time.time()) + 3600)
         payload = (
@@ -111,7 +216,7 @@ class RootApi:
         resp = self.call("v2.MessageGrpcService", "List", payload)
         messages = []
         names = {}
-        for num, v in wire.try_parse(resp) or []:
+        for num, v in wire.try_parse(resp or b"") or []:
             if num != 5 or not isinstance(v, bytes):
                 continue
             raw = []
@@ -134,21 +239,16 @@ class RootApi:
                         if uid and name:
                             names[uid] = name
             for pkt in raw:
-                msg = {"id": None, "user_id": None, "content": None,
-                       "container_id": container_id}
-                for mnum, mv in wire.try_parse(pkt) or []:
-                    if mnum == 6 and isinstance(mv, bytes):
-                        msg["id"] = wire.parse_guid(mv)
-                    elif mnum == 5 and isinstance(mv, bytes):
-                        msg["user_id"] = wire.parse_guid(mv)
-                    elif mnum == 10 and isinstance(mv, bytes):
-                        msg["content"] = mv.decode("utf-8", "replace")
-                if msg["id"]:
-                    msg["user_name"] = names.get(msg["user_id"])
+                msg = _parse_message(pkt, container_id)
+                if msg:
+                    msg.community_id = community_id
+                    msg.user_name = names.get(msg.user_id or "")
                     messages.append(msg)
         return messages
 
-    def send_message(self, container_id, community_id, text):
+    def send_message(
+        self, container_id: str, community_id: str, text: str
+    ) -> str | None:
         content = wire.field_bytes(1, text.encode())
         payload = (
             wire.field_bytes(10, wire.guid_message(container_id))
@@ -156,12 +256,14 @@ class RootApi:
             + wire.field_bytes(12, content)
         )
         resp = self.call("v2.MessageGrpcService", "Create", payload)
-        for num, v in wire.try_parse(resp) or []:
+        for num, v in wire.try_parse(resp or b"") or []:
             if num == 10 and isinstance(v, bytes):
                 return wire.parse_guid(v)
         return None
 
-    def edit_message(self, container_id, community_id, message_id, text):
+    def edit_message(
+        self, container_id: str, community_id: str, message_id: str, text: str
+    ) -> str | None:
         payload = (
             wire.field_bytes(10, wire.guid_message(container_id))
             + wire.field_bytes(11, wire.guid_message(community_id))
@@ -169,14 +271,27 @@ class RootApi:
             + wire.field_bytes(13, text.encode())
         )
         resp = self.call("v2.MessageGrpcService", "Edit", payload)
-        for num, v in wire.try_parse(resp) or []:
+        for num, v in wire.try_parse(resp or b"") or []:
             if num == 10 and isinstance(v, bytes):
                 for mnum, mv in wire.try_parse(v) or []:
                     if mnum == 6 and isinstance(mv, bytes):
                         return wire.parse_guid(mv)
         return None
 
-    def pin_message(self, container_id, community_id, message_id):
+    def delete_message(
+        self, container_id: str, community_id: str, message_id: str
+    ) -> bool:
+        payload = (
+            wire.field_bytes(10, wire.guid_message(container_id))
+            + wire.field_bytes(11, wire.guid_message(community_id))
+            + wire.field_bytes(12, wire.guid_message(message_id))
+        )
+        self.call("v2.MessageGrpcService", "Delete", payload)
+        return True
+
+    def pin_message(
+        self, container_id: str, community_id: str, message_id: str
+    ) -> bool:
         payload = (
             wire.field_bytes(10, wire.guid_message(container_id))
             + wire.field_bytes(11, wire.guid_message(community_id))
@@ -185,40 +300,36 @@ class RootApi:
         self.call("v2.MessageGrpcService", "PinCreate", payload)
         return True
 
-    def list_pins(self, container_id, community_id):
-        payload = (
-            wire.field_bytes(10, wire.guid_message(container_id))
-            + wire.field_bytes(11, wire.guid_message(community_id))
-        )
+    def list_pins(self, container_id: str, community_id: str) -> list[Message]:
+        payload = wire.field_bytes(
+            10, wire.guid_message(container_id)
+        ) + wire.field_bytes(11, wire.guid_message(community_id))
         resp = self.call("v2.MessageGrpcService", "PinList", payload)
         pins = []
-        for num, v in wire.try_parse(resp) or []:
+        for num, v in wire.try_parse(resp or b"") or []:
             if num != 5 or not isinstance(v, bytes):
                 continue
             for cnum, cv in wire.try_parse(v) or []:
                 if cnum != 11 or not isinstance(cv, bytes):
                     continue
-                msg = {"id": None, "user_id": None, "content": None,
-                       "container_id": container_id}
-                for mnum, mv in wire.try_parse(cv) or []:
-                    if mnum == 6 and isinstance(mv, bytes):
-                        msg["id"] = wire.parse_guid(mv)
-                    elif mnum == 5 and isinstance(mv, bytes):
-                        msg["user_id"] = wire.parse_guid(mv)
-                    elif mnum == 10 and isinstance(mv, bytes):
-                        msg["content"] = mv.decode("utf-8", "replace")
-                if msg["id"]:
+                msg = _parse_message(cv, container_id)
+                if msg:
+                    msg.community_id = community_id
                     pins.append(msg)
         return pins
 
-    def session_create(self, community_id, container_id):
+    def session_create(
+        self, community_id: str, container_id: str
+    ) -> tuple[int | None, str, str]:
         payload = (
             wire.field_bytes(10, wire.guid_message(community_id))
             + wire.field_bytes(11, wire.guid_message(container_id))
             + wire.field_varint(13, 1)
         )
-        resp = self.call("WebRtcGrpcService", "SessionCreate", payload)
+        resp = self.call("WebRtcGrpcService", "SessionCreate", payload) or b""
         backend = wire.find_varint(resp, 17)
-        url = wire.find_field(resp, 18).decode()
-        jwt = wire.find_field(resp, 19).decode()
+        url_field = wire.find_field(resp, 18)
+        jwt_field = wire.find_field(resp, 19)
+        url = url_field.decode() if url_field else ""
+        jwt = jwt_field.decode() if jwt_field else ""
         return backend, url, jwt

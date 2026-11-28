@@ -1,0 +1,63 @@
+from collections import OrderedDict
+from typing import Any
+
+from rootbot.models import Channel, Community, Member, User
+
+
+class EntityCache:
+    def __init__(self, maxsize: int = 1024):
+        if maxsize < 1:
+            raise ValueError("maxsize must be positive")
+        self.maxsize = maxsize
+        self._store: OrderedDict = OrderedDict()
+
+    def __len__(self) -> int:
+        return len(self._store)
+
+    def put(self, kind: str, entity_id: str, entity: Any) -> None:
+        key = (kind, entity_id)
+        self._store[key] = entity
+        self._store.move_to_end(key)
+        while len(self._store) > self.maxsize:
+            self._store.popitem(last=False)
+
+    def get(self, kind: str, entity_id: str) -> Any:
+        key = (kind, entity_id)
+        entity = self._store.get(key)
+        if entity is not None:
+            self._store.move_to_end(key)
+        return entity
+
+    def discard(self, kind: str, entity_id: str) -> None:
+        self._store.pop((kind, entity_id), None)
+
+    def clear(self) -> None:
+        self._store.clear()
+
+    def put_user(self, user: User) -> None:
+        self.put("user", user.id, user)
+
+    def get_user(self, user_id: str) -> User | None:
+        value = self.get("user", user_id)
+        return value if isinstance(value, User) else None
+
+    def put_channel(self, channel: Channel) -> None:
+        self.put("channel", channel.id, channel)
+
+    def get_channel(self, channel_id: str) -> Channel | None:
+        value = self.get("channel", channel_id)
+        return value if isinstance(value, Channel) else None
+
+    def put_community(self, community: Community) -> None:
+        self.put("community", community.id, community)
+
+    def get_community(self, community_id: str) -> Community | None:
+        value = self.get("community", community_id)
+        return value if isinstance(value, Community) else None
+
+    def put_member(self, member: Member) -> None:
+        self.put("member", f"{member.community_id}:{member.user_id}", member)
+
+    def get_member(self, community_id: str, user_id: str) -> Member | None:
+        value = self.get("member", f"{community_id}:{user_id}")
+        return value if isinstance(value, Member) else None

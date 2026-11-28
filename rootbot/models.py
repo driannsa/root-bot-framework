@@ -1,0 +1,113 @@
+from dataclasses import dataclass, field, fields
+from typing import Any, Self, cast
+
+
+class DictBridge:
+    def __getitem__(self, key: str) -> Any:
+        try:
+            return getattr(self, key)
+        except AttributeError:
+            raise KeyError(key) from None
+
+    def __contains__(self, key: object) -> bool:
+        return key in {f.name for f in fields(cast(Any, self))}
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return getattr(self, key, default)
+
+    def keys(self) -> list:
+        return [f.name for f in fields(cast(Any, self))]
+
+    def to_dict(self) -> dict:
+        return {f.name: getattr(self, f.name) for f in fields(cast(Any, self))}
+
+
+@dataclass
+class Message(DictBridge):
+    id: str
+    user_id: str | None = None
+    user_name: str | None = None
+    content: str | None = None
+    container_id: str | None = None
+    community_id: str | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict) -> Self:
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in data.items() if k in known})
+
+
+@dataclass
+class Channel(DictBridge):
+    id: str
+    name: str | None = None
+    type: int | None = None
+    members: list = field(default_factory=list)
+    community_id: str | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict) -> Self:
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in data.items() if k in known})
+
+
+@dataclass
+class Community(DictBridge):
+    id: str
+    name: str | None = None
+    default_channel_id: str | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict) -> Self:
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in data.items() if k in known})
+
+
+@dataclass
+class User(DictBridge):
+    id: str
+    name: str | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict) -> Self:
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in data.items() if k in known})
+
+
+@dataclass
+class Role(DictBridge):
+    id: str
+    name: str | None = None
+    community_id: str | None = None
+
+
+@dataclass
+class Member(DictBridge):
+    user_id: str
+    community_id: str | None = None
+    name: str | None = None
+    roles: list = field(default_factory=list)
+
+
+@dataclass
+class VoiceMember(DictBridge):
+    user_id: str
+    channel_id: str | None = None
+    community_id: str | None = None
+    is_muted: bool = False
+    is_deafened: bool = False
+    is_video: bool = False
+    is_screen: bool = False
+
+
+@dataclass
+class Track(DictBridge):
+    title: str
+    url: str
+    duration: int | None = None
+    author: str | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict) -> Self:
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in data.items() if k in known})

@@ -1,0 +1,543 @@
+import asyncio
+import time
+from dataclasses import dataclass
+from typing import Any, Awaitable, Callable
+
+from rootbot.cache import EntityCache
+from rootbot.chat import ChatWatcher
+from rootbot.client import RootApi
+from rootbot.config import BotConfig
+from rootbot.converters import parse_bool, parse_duration, parse_float, parse_int
+from rootbot.errors import ConfigError, ConversionError
+from rootbot.logging import get_logger
+from rootbot.middleware import Middleware
+from rootbot.models import Channel, Community, Member, Message, User
+from rootbot.text import split_message
+
+log = get_logger("rootbot.bot")
+
+EVENTS = (
+    "on_ready",
+    "on_message",
+    "on_voice_join",
+    "on_voice_leave",
+    "on_tick",
+    "on_shutdown",
+)
+
+HandlerFn = Callable[["Context"], Awaitable[Any]]
+HookFn = Callable[["Context"], Awaitable[Any]]
+
+
+@dataclass
+class Command:
+    name: str
+    handler: HandlerFn
+    brief: str = ""
+    usage: str = ""
+    cooldown: float = 0.0
+    aliases: tuple = ()
+    owner_only: bool = False
+
+
+class Context:
+    def __init__(self, bot: "Bot", message: Message, command: str, args: str):
+        self.bot = bot
+        self.message = message
+        self.command = command
+        self.args = args
+        self.arg_list = args.split() if args else []
+        self.author_id = message.user_id or ""
+        self.container_id = message.container_id or ""
+        self.community_id = message.community_id or ""
+
+    @property
+    def channel(self) -> Channel | None:
+        return self.bot.get_channel(self.container_id)
+
+    @property
+    def community(self) -> Community | None:
+        return self.bot.get_community(self.community_id)
+
+    async def reply(self, text: str) -> str | None:
+        return await self.bot.say(self.container_id, text)
+
+    async def send(self, container_id: str, text: str) -> str | None:
+        return await self.bot.say(container_id, text)
+
+    def _arg(self, index: int) -> str:
+        if index >= len(self.arg_list):
+            raise ConversionError(f"missing argument {index + 1}", kind="argument")
+        return self.arg_list[index]
+
+    def arg_int(self, index: int) -> int:
+        return parse_int(self._arg(index))
+
+    def arg_float(self, index: int) -> float:
+        return parse_float(self._arg(index))
+
+    def arg_bool(self, index: int) -> bool:
+        return parse_bool(self._arg(index))
+
+    def arg_duration(self, index: int) -> float:
+        return parse_duration(self._arg(index))
+
+
+class Bot:
+    def __init__(
+        self,
+        token: str | None = None,
+        api: RootApi | None = None,
+        config: BotConfig | None = None,
+        clock: Callable[[], float] | None = None,
+    ):
+        self.config = config or BotConfig()
+        self.config.validate()
+        self._api = api
+        self._token = token or self.config.token
+        self.watcher: ChatWatcher | None = None
+        self.self_id: str | None = None
+        self.self_name: str | None = None
+        self.communities: dict = {}
+        self.commands: dict = {}
+        self._middleware: list = []
+        self._events: dict = {name: [] for name in EVENTS}
+        self._before: list = []
+        self._after: list = []
+        self._cooldowns: dict[tuple[str, str], float] = {}
+        self._clock: Callable[[], float] = clock or time.monotonic
+        self._presence: dict = {}
+        self._presence_primed = False
+        self.cache = EntityCache()
+        self.running = False
+
+    @property
+    def api(self) -> RootApi:
+        if self._api is None:
+            raise ConfigError(
+                "bot is not connected: no API client (pass api= or token=)"
+            )
+        return self._api
+
+    @api.setter
+    def api(self, value: RootApi | None) -> None:
+        self._api = value
+
+    def command(
+        self,
+        name: str | Callable | None = None,
+        *,
+        brief: str = "",
+        usage: str = "",
+        cooldown: float = 0.0,
+        aliases: tuple = (),
+        owner_only: bool = False,
+    ) -> Callable:
+        if callable(name):
+            fn = name
+            self._register_command(fn.__name__, fn, "", "", 0.0, (), False)
+            return fn
+
+        def decorator(fn: HandlerFn) -> HandlerFn:
+            cmd_name = name or fn.__name__
+            self._register_command(
+                cmd_name, fn, brief, usage, cooldown, tuple(aliases), owner_only
+            )
+            return fn
+
+        return decorator
+
+    def _register_command(
+        self,
+        name: str,
+        fn: HandlerFn,
+        brief: str,
+        usage: str,
+        cooldown: float,
+        aliases: tuple,
+        owner_only: bool,
+    ) -> None:
+        cmd = Command(
+            name=name,
+            handler=fn,
+            brief=brief,
+            usage=usage,
+            cooldown=cooldown,
+            aliases=aliases,
+            owner_only=owner_only,
+        )
+        self.commands[name] = cmd
+        for alias in aliases:
+            self.commands[alias] = cmd
+
+    def event(self, fn: Callable | None = None, *, name: str | None = None) -> Callable:
+        if fn is None:
+            return lambda f: self.event(f, name=name)
+        event_name = name or fn.__name__
+        if event_name not in self._events:
+            raise ValueError(f"unknown event: {event_name}")
+        self._events[event_name].append(fn)
+        return fn
+
+    def on(self, event_name: str) -> Callable:
+        return self.event(name=event_name)
+
+    def before_dispatch(self, fn: HookFn) -> HookFn:
+        self._before.append(fn)
+        return fn
+
+    def after_dispatch(self, fn: HookFn) -> HookFn:
+        self._after.append(fn)
+        return fn
+
+    def use(self, middleware: Middleware) -> Middleware:
+        self._middleware.append(middleware)
+        return middleware
+
+    async def emit(self, name: str, *args: Any) -> None:
+        for handler in self._events.get(name, []):
+            try:
+                await handler(*args)
+            except Exception as e:
+                log.info(f"serve: event error: {name}: {e!r}")
+
+    def help_text(self) -> str:
+        unique = {cmd.name: cmd for cmd in self.commands.values()}
+        lines = ["Available commands:"]
+        for name in sorted(unique):
+            cmd = unique[name]
+            head = f"{self.config.prefix}{name}"
+            if cmd.usage:
+                head += f" {cmd.usage}"
+            lines.append(f"{head} - {cmd.brief}" if cmd.brief else head)
+        return "\n".join(lines)
+
+    def _ensure_help(self) -> None:
+        if not self.config.auto_help or "help" in self.commands:
+            return
+
+        async def _help(ctx: Context) -> None:
+            await ctx.reply(self.help_text())
+
+        self._register_command("help", _help, "Show this help", "", 0.0, (), False)
+
+    def get_self(self) -> tuple:
+        try:
+            self.api.get_self()
+        except Exception:
+            pass
+        return self.self_id, self.self_name
+
+    async def say(self, container_id: str, text: str) -> str | None:
+        if self.watcher is None:
+            return None
+        result = None
+        for chunk in split_message(text, self.config.message_limit):
+            result = self.watcher.send(container_id, chunk)
+        return result
+
+    def get_channel(self, container_id: str) -> Channel | None:
+        cached = self.cache.get_channel(container_id)
+        if cached is not None:
+            return cached
+        for info in self.communities.values():
+            for raw in info.get("channels", []):
+                channel = Channel.from_dict(raw) if isinstance(raw, dict) else raw
+                if isinstance(channel, Channel) and channel.id == container_id:
+                    return channel
+        return None
+
+    def get_community(self, community_id: str) -> Community | None:
+        cached = self.cache.get_community(community_id)
+        if cached is not None:
+            return cached
+        info = self.communities.get(community_id)
+        if info is None:
+            return None
+        return Community(id=community_id, name=info.get("name"))
+
+    async def fetch_channel(
+        self, community_id: str, container_id: str
+    ) -> Channel | None:
+        if self._api is None:
+            return None
+        try:
+            channels = self.api.list_channels(community_id)
+        except Exception as e:
+            log.info(f"serve: channel lookup error: {e!r}")
+            return None
+        for channel in channels:
+            self.cache.put_channel(channel)
+            if channel.id == container_id:
+                return channel
+        return None
+
+    def _now(self) -> float:
+        return float(self._clock())
+
+    def _cooldown_blocked(self, cmd: Command, user_id: str) -> float:
+        if cmd.cooldown <= 0:
+            return 0.0
+        key = (cmd.name, user_id)
+        last = self._cooldowns.get(key)
+        now = self._now()
+        if last is not None and now - last < cmd.cooldown:
+            return cmd.cooldown - (now - last)
+        self._cooldowns[key] = now
+        return 0.0
+
+    async def _run_pipeline(self, ctx: Context, cmd: Command) -> Any:
+        async def terminal() -> Any:
+            return await cmd.handler(ctx)
+
+        nxt = terminal
+        for middleware in reversed(self._middleware):
+
+            async def step(
+                middleware: Middleware = middleware, nxt: Callable = nxt
+            ) -> Any:
+                return await middleware(ctx, nxt)
+
+            nxt = step
+        return await nxt()
+
+    async def dispatch(self, message: Message) -> bool:
+        if not isinstance(message, Message):
+            message = Message.from_dict(message)
+        self.cache.put_user(User(id=message.user_id or "", name=message.user_name))
+        if message.community_id and message.user_id:
+            self.cache.put_member(
+                Member(
+                    user_id=message.user_id,
+                    community_id=message.community_id,
+                    name=message.user_name,
+                )
+            )
+        await self.emit("on_message", message)
+        content = (message.content or "").strip()
+        prefix = self.config.prefix
+        if not content.startswith(prefix):
+            return False
+        parts = content[len(prefix) :].split(None, 1)
+        name = parts[0].lower() if parts and parts[0] else ""
+        args = parts[1] if len(parts) > 1 else ""
+        cmd = self.commands.get(name)
+        shown = message.user_name or message.user_id
+        log.info(f"serve: command {prefix}{name} from {shown}")
+        ctx = Context(self, message, name, args)
+        for hook in self._before:
+            try:
+                if await hook(ctx) is False:
+                    return cmd is not None
+            except Exception as e:
+                log.info(f"serve: hook error: {e!r}")
+                return cmd is not None
+        if cmd is None:
+            return False
+        if cmd.owner_only and message.user_id != self.config.owner_id:
+            log.info(
+                f"serve: owner-only command {prefix}{name} refused for {message.user_id}"
+            )
+            return False
+        remaining = self._cooldown_blocked(cmd, ctx.author_id)
+        if remaining > 0:
+            log.info(
+                f"serve: command {prefix}{name} on cooldown for {message.user_id} ({remaining:.0f}s left)"
+            )
+            if self.config.cooldown_reply:
+                text = self.config.cooldown_reply.format(seconds=int(remaining) + 1)
+                await self.say(ctx.container_id, text)
+            return False
+        try:
+            await self._run_pipeline(ctx, cmd)
+        except ConversionError as e:
+            log.info(f"serve: bad argument: {prefix}{name}: {e}")
+            await self.say(ctx.container_id, f"Invalid argument: {e}")
+        except Exception as e:
+            log.info(f"serve: handler error: {prefix}{name}: {e!r}")
+            if self.config.error_reply:
+                await self.say(ctx.container_id, self.config.error_reply)
+        for hook in self._after:
+            try:
+                await hook(ctx)
+            except Exception as e:
+                log.info(f"serve: hook error: {e!r}")
+        return True
+
+    def discover(self) -> tuple:
+        found: list = []
+        try:
+            found = self.api.list_communities()
+        except Exception as e:
+            log.info(f"serve: ListMine error: {e!r}")
+        source = "api"
+        entries: list = []
+        if found:
+            entries = [
+                (comm["id"], comm.get("name"))
+                if isinstance(comm, dict)
+                else (comm.id, comm.name)
+                for comm in found
+            ]
+        else:
+            source = "config"
+            raw = list(self.config.communities)
+            if not raw and self.config.community_id:
+                raw = [self.config.community_id]
+            for entry in raw:
+                if isinstance(entry, dict):
+                    entries.append((entry.get("id"), entry.get("name")))
+                else:
+                    entries.append((entry, None))
+        communities: dict = {}
+        for cid, name in entries:
+            if not cid:
+                continue
+            try:
+                channels = self.api.list_channels(cid)
+            except Exception as e:
+                log.info(f"serve: GetExtended error: {e!r}")
+                channels = []
+            channels = [
+                Channel.from_dict(c) if isinstance(c, dict) else c for c in channels
+            ]
+            communities[cid] = {"name": name, "channels": channels}
+            self.cache.put_community(Community(id=cid, name=name))
+            for channel in channels:
+                self.cache.put_channel(channel)
+        home_id = self.config.community_id
+        voice = self.config.container_id
+        home = communities.get(home_id or "")
+        if home is not None and voice:
+            ids = [c.id for c in home["channels"]]
+            if voice not in ids:
+                home["channels"].append(
+                    Channel(id=voice, name=None, type=4, community_id=home_id)
+                )
+        return communities, source
+
+    def container_map(self) -> dict:
+        mapping = {}
+        for cid, info in self.communities.items():
+            for channel in info.get("channels", []):
+                channel_id = channel["id"] if isinstance(channel, dict) else channel.id
+                mapping[channel_id] = cid
+        return mapping
+
+    def rescan(self) -> None:
+        watcher = self.watcher
+        try:
+            fresh, _source = self.discover()
+        except Exception as e:
+            log.info(f"serve: rescan error: {e!r}")
+            return
+        self.communities = fresh
+        new_map = self.container_map()
+        names = {}
+        for info in fresh.values():
+            for channel in info.get("channels", []):
+                names[channel.id] = channel.name
+        if watcher is not None:
+            for cid in list(watcher.containers):
+                if cid not in new_map:
+                    watcher.remove_container(cid)
+                    log.info(f"serve: unwatched container {cid}")
+            for cid, comm_id in new_map.items():
+                if cid not in watcher.containers:
+                    primed = watcher.add_container(cid, comm_id)
+                    comm_name = (fresh.get(comm_id) or {}).get("name")
+                    log.info(
+                        f"serve: watch container {cid} ({names.get(cid)}) [{comm_name}] primed {primed}"
+                    )
+
+    async def poll_presence_once(self) -> list:
+        events = []
+        primed = self._presence_primed
+        current = {}
+        for cid, info in self.communities.items():
+            for channel in info.get("channels", []):
+                if channel.type != 4:
+                    continue
+                try:
+                    members = self.api.webrtc_presence(cid, channel.id)
+                except Exception as e:
+                    log.info(f"serve: presence error: {channel.id}: {e!r}")
+                    continue
+                for member in members:
+                    if member.user_id == self.self_id:
+                        continue
+                    member.channel_id = channel.id
+                    member.community_id = cid
+                    current[(cid, channel.id, member.user_id)] = member
+        if primed:
+            for key, member in current.items():
+                if key not in self._presence:
+                    events.append(("on_voice_join", member))
+                    await self.emit("on_voice_join", member)
+            for key, member in self._presence.items():
+                if key not in current:
+                    events.append(("on_voice_leave", member))
+                    await self.emit("on_voice_leave", member)
+        self._presence = current
+        self._presence_primed = True
+        return events
+
+    async def start(self) -> None:
+        self._ensure_help()
+        if self._api is None:
+            token = self._token or self.config.token
+            if not token:
+                from rootbot.config import load_token
+
+                token = load_token()
+            self.api = RootApi(token)
+        api = self.api
+        self.self_id = api.self_id()
+        self.communities, source = self.discover()
+        self.watcher = ChatWatcher(api, self.container_map(), self.self_id)
+        primed = self.watcher.prime()
+        log.info(
+            f"serve: self={self.self_id} discovery={source} watching {len(self.watcher.containers)} containers in {len(self.communities)} communities, primed {primed} messages"
+        )
+        for cid, info in self.communities.items():
+            log.info(f"serve: community {info.get('name')} ({cid})")
+            for channel in info.get("channels", []):
+                log.info(
+                    f"serve: watch container {channel.id} ({channel.name}) [{info.get('name')}]"
+                )
+        await self.emit("on_ready", self)
+        self.running = True
+        last_rescan = time.monotonic()
+        watch_voice = bool(
+            self._events["on_voice_join"] or self._events["on_voice_leave"]
+        )
+        watcher = self.watcher
+        try:
+            while self.running:
+                try:
+                    for message in watcher.poll_all():
+                        await self.dispatch(message)
+                except Exception as e:
+                    log.info(f"serve: poll error: {e!r}")
+                await self.emit("on_tick", self)
+                if (
+                    self.config.rescan_seconds > 0
+                    and time.monotonic() - last_rescan >= self.config.rescan_seconds
+                ):
+                    self.rescan()
+                    last_rescan = time.monotonic()
+                if watch_voice:
+                    await self.poll_presence_once()
+                await asyncio.sleep(self.config.poll_seconds)
+        finally:
+            self.running = False
+            await self.emit("on_shutdown", self)
+
+    def stop(self) -> None:
+        self.running = False
+
+    def run(self) -> None:
+        try:
+            asyncio.run(self.start())
+        except KeyboardInterrupt:
+            pass

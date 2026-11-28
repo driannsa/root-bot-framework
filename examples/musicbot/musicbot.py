@@ -4,8 +4,11 @@ import os
 import sys
 import time
 
-from rootbot.chat import ChatWatcher
+from rootbot.bot import Bot
 from rootbot.client import RootApi
+from rootbot.config import BotConfig, load_token
+from rootbot.errors import TokenMissingError
+from rootbot.models import Message
 from rootbot.music import Lavalink, clean_query, youtube_id
 from rootbot.voice import Player
 
@@ -25,6 +28,7 @@ def open_stream(player, url, seek=0):
     if video_id and lavalink.available():
         return player.stream_feed(lavalink.open_stream(video_id), seek=seek)
     return player.stream_ytdlp(url, seek=seek)
+
 
 HELP_TEXT = (
     "Commands: !play <url or search>, !pause, !resume, !skip, !stop, !queue, "
@@ -118,19 +122,23 @@ def smart_shuffle(items, avoid_first=None):
     return result
 
 
-class ServeBot:
+class ServeBot(Bot):
     def __init__(self, api, cfg):
-        self.api = api
+        super().__init__(
+            api=api,
+            config=BotConfig(
+                prefix="!",
+                community_id=cfg.get("community_id"),
+                container_id=cfg.get("container_id"),
+                communities=cfg.get("communities") or [],
+            ),
+        )
         self.cfg = cfg
         self.queue = []
         self.player = None
         self.current = None
         self.play_task = None
-        self.watcher = None
-        self.communities = {}
-        self.self_id = None
         self.voice_community = None
-        self.last_discover = 0
         self.loop_mode = "off"
         self.volume = 100
         self.interrupted = False
@@ -146,6 +154,93 @@ class ServeBot:
         self.dashboard_pinned = False
         self.dashboard_last_content = None
         self.dashboard_last_edit = 0
+        self._register_framework()
+
+    def _register_framework(self):
+        fw = self
+
+        @fw.event
+        async def on_ready(bot):
+            await self.setup_dashboard()
+
+        @fw.event
+        async def on_tick(bot):
+            await self.refresh_dashboard()
+
+        @fw.event
+        async def on_message(message):
+            text = (message.content or "").strip()
+            if len(text) == 1 and text.isdigit():
+                if await self.gate(message):
+                    await self.handle_pick(message, text)
+
+        @fw.before_dispatch
+        async def _gate(ctx):
+            return await self.gate(ctx.message)
+
+        @fw.after_dispatch
+        async def _dashboard(ctx):
+            await self.refresh_dashboard()
+
+        @fw.command("ping")
+        async def _ping(ctx):
+            await ctx.reply("pong")
+
+        @fw.command("help")
+        async def _help(ctx):
+            await ctx.reply(HELP_TEXT)
+
+        @fw.command("play")
+        async def _play(ctx):
+            await self.cmd_play(ctx.message, ctx.args)
+
+        @fw.command("pause")
+        async def _pause(ctx):
+            await self.cmd_pause(ctx.message)
+
+        @fw.command("resume")
+        async def _resume(ctx):
+            await self.cmd_resume(ctx.message)
+
+        @fw.command("skip")
+        async def _skip(ctx):
+            await self.cmd_skip(ctx.message)
+
+        @fw.command("stop")
+        async def _stop(ctx):
+            await self.cmd_stop(ctx.message)
+
+        @fw.command("queue")
+        async def _queue(ctx):
+            await self.cmd_queue(ctx.message)
+
+        @fw.command("np")
+        async def _np(ctx):
+            await self.cmd_np(ctx.message)
+
+        @fw.command("vol")
+        async def _vol(ctx):
+            await self.cmd_vol(ctx.message, ctx.args)
+
+        @fw.command("loop")
+        async def _loop(ctx):
+            await self.cmd_loop(ctx.message, ctx.args)
+
+        @fw.command("shuffle")
+        async def _shuffle(ctx):
+            await self.cmd_shuffle(ctx.message)
+
+        @fw.command("autoplay")
+        async def _autoplay(ctx):
+            await self.cmd_autoplay(ctx.message, ctx.args)
+
+        @fw.command("remove")
+        async def _remove(ctx):
+            await self.cmd_remove(ctx.message, ctx.args)
+
+        @fw.command("clear")
+        async def _clear(ctx):
+            await self.cmd_clear(ctx.message)
 
     async def say(self, container_id, text):
         await run_blocking(self.watcher.send, container_id, text)
@@ -252,7 +347,11 @@ class ServeBot:
             self.dashboard_pinned = True
             print("serve: dashboard pinned", flush=True)
         except Exception as e:
-            print("serve: dashboard pin failed (continuing unpinned):", repr(e), flush=True)
+            print(
+                "serve: dashboard pin failed (continuing unpinned):",
+                repr(e),
+                flush=True,
+            )
 
     async def refresh_dashboard(self, force=False):
         if not self.dashboard_id or not self.dashboard_container:
@@ -298,7 +397,9 @@ class ServeBot:
             self.find_author_voice, msg["user_id"], msg["community_id"]
         )
         if not target:
-            await self.say(msg["container_id"], "Join a voice channel first, then !play.")
+            await self.say(
+                msg["container_id"], "Join a voice channel first, then !play."
+            )
             return False
         self.pending_voice = (msg["community_id"], target)
         return True
@@ -428,11 +529,7 @@ class ServeBot:
                         if self.interrupted:
                             reason = "stopped" if self.leave_now else "skipped"
                             break
-                        if (
-                            duration_s
-                            and played < duration_s * 0.9
-                            and not resumed
-                        ):
+                        if duration_s and played < duration_s * 0.9 and not resumed:
                             resumed = True
                             offset = played
                             print(
@@ -483,7 +580,9 @@ class ServeBot:
     async def enqueue(self, msg, track, announce=True):
         self.queue.append(self.make_item(track, msg))
         if announce and (self.current or len(self.queue) > 1):
-            await self.say(msg["container_id"], f"Queued #{len(self.queue)}: {track['title']}")
+            await self.say(
+                msg["container_id"], f"Queued #{len(self.queue)}: {track['title']}"
+            )
         self.kick_playback()
 
     async def cmd_play(self, msg, arg):
@@ -679,147 +778,19 @@ class ServeBot:
             await self.say(msg["container_id"], "Queue is already empty.")
 
     async def handle(self, msg):
-        content = msg["content"].strip()
-        cid = msg["container_id"]
-        if len(content) == 1 and content.isdigit():
-            if await self.gate(msg):
-                await self.handle_pick(msg, content)
-            return
-        parts = content.split(None, 1)
-        cmd = parts[0].lower()
-        arg = parts[1].strip() if len(parts) > 1 else ""
-        print(f"serve: command {cmd} from {msg.get('user_name') or msg['user_id']}", flush=True)
-        if not await self.gate(msg):
-            return
-        if cmd == "!ping":
-            await self.say(cid, "pong")
-        elif cmd == "!play":
-            await self.cmd_play(msg, arg)
-        elif cmd == "!pause":
-            await self.cmd_pause(msg)
-        elif cmd == "!resume":
-            await self.cmd_resume(msg)
-        elif cmd == "!skip":
-            await self.cmd_skip(msg)
-        elif cmd == "!stop":
-            await self.cmd_stop(msg)
-        elif cmd == "!queue":
-            await self.cmd_queue(msg)
-        elif cmd == "!np":
-            await self.cmd_np(msg)
-        elif cmd == "!vol":
-            await self.cmd_vol(msg, arg)
-        elif cmd == "!loop":
-            await self.cmd_loop(msg, arg)
-        elif cmd == "!shuffle":
-            await self.cmd_shuffle(msg)
-        elif cmd == "!autoplay":
-            await self.cmd_autoplay(msg, arg)
-        elif cmd == "!remove":
-            await self.cmd_remove(msg, arg)
-        elif cmd == "!clear":
-            await self.cmd_clear(msg)
-        elif cmd == "!help":
-            await self.say(cid, HELP_TEXT)
-        await self.refresh_dashboard()
-
-    def discover(self):
-        found = []
-        try:
-            found = self.api.list_communities()
-        except Exception as e:
-            print("serve: ListMine error:", repr(e), flush=True)
-        source = "api"
-        if not found:
-            source = "config"
-            found = self.cfg.get("communities") or [
-                {"id": self.cfg["community_id"], "name": None}
-            ]
-        communities = {}
-        for comm in found:
-            try:
-                channels = self.api.list_channels(comm["id"])
-            except Exception as e:
-                print("serve: GetExtended error:", repr(e), flush=True)
-                channels = []
-            communities[comm["id"]] = {"name": comm.get("name"), "channels": channels}
-        home = communities.get(self.cfg["community_id"])
-        if home is not None:
-            ids = [ch["id"] for ch in home["channels"]]
-            if self.cfg["container_id"] not in ids:
-                home["channels"].append(
-                    {"id": self.cfg["container_id"], "name": None, "type": 4, "members": []}
-                )
-        return communities, source
-
-    def container_map(self):
-        mapping = {}
-        for cid, comm in self.communities.items():
-            for ch in comm["channels"]:
-                mapping[ch["id"]] = cid
-        return mapping
-
-    async def rescan(self):
-        self.last_discover = time.time()
-        try:
-            communities, _source = await run_blocking(self.discover)
-        except Exception as e:
-            print("serve: rescan error:", repr(e), flush=True)
-            return
-        self.communities = communities
-        new_map = self.container_map()
-        names = {}
-        for comm in communities.values():
-            for ch in comm["channels"]:
-                names[ch["id"]] = ch.get("name")
-        for cid in list(self.watcher.containers):
-            if cid not in new_map:
-                self.watcher.remove_container(cid)
-                print(f"serve: unwatched container {cid}", flush=True)
-        for cid, comm_id in new_map.items():
-            if cid not in self.watcher.containers:
-                primed = await run_blocking(self.watcher.add_container, cid, comm_id)
-                comm_name = (communities.get(comm_id) or {}).get("name")
-                print(
-                    f"serve: watch container {cid} ({names.get(cid)}) [{comm_name}] primed {primed}",
-                    flush=True,
-                )
+        if not isinstance(msg, Message):
+            msg = Message.from_dict(msg)
+        await self.dispatch(msg)
 
     async def run(self):
-        self.self_id = await run_blocking(self.api.self_id)
-        self.communities, source = await run_blocking(self.discover)
-        self.watcher = ChatWatcher(self.api, self.container_map(), self.self_id)
-        primed = await run_blocking(self.watcher.prime)
-        print(
-            f"serve: self={self.self_id} discovery={source} watching "
-            f"{len(self.watcher.containers)} containers in "
-            f"{len(self.communities)} communities, primed {primed} messages",
-            flush=True,
-        )
-        for cid, comm in self.communities.items():
-            print(f"serve: community {comm.get('name')} ({cid})", flush=True)
-            for ch in comm["channels"]:
-                print(
-                    f"serve: watch container {ch['id']} ({ch.get('name')}) [{comm.get('name')}]",
-                    flush=True,
-                )
-        self.last_discover = time.time()
-        await self.setup_dashboard()
-        while True:
-            try:
-                fresh = await run_blocking(self.watcher.poll)
-                for msg in fresh:
-                    await self.handle(msg)
-            except Exception as e:
-                print("serve: poll error:", repr(e), flush=True)
-            await self.refresh_dashboard()
-            if time.time() - self.last_discover >= RESCAN_SECONDS:
-                await self.rescan()
-            await asyncio.sleep(2)
+        await self.start()
 
 
 async def main():
-    token = os.environ["ROOT_TOKEN"]
+    try:
+        token = load_token()
+    except TokenMissingError as e:
+        raise SystemExit(str(e))
     cfg = load_cfg()
     api = RootApi(token)
     if len(sys.argv) > 1 and sys.argv[1] == "serve":

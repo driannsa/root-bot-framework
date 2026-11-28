@@ -1,7 +1,7 @@
 import struct
 
 
-def varint(n):
+def varint(n: int) -> bytes:
     out = bytearray()
     while True:
         b = n & 0x7F
@@ -13,31 +13,31 @@ def varint(n):
             return bytes(out)
 
 
-def tag(field, wire_type):
+def tag(field: int, wire_type: int) -> bytes:
     return varint((field << 3) | wire_type)
 
 
-def field_varint(field, value):
+def field_varint(field: int, value: int) -> bytes:
     return tag(field, 0) + varint(value)
 
 
-def field_bytes(field, data):
+def field_bytes(field: int, data: bytes) -> bytes:
     return tag(field, 2) + varint(len(data)) + data
 
 
-def field_fixed64(field, value):
+def field_fixed64(field: int, value: int) -> bytes:
     return tag(field, 1) + struct.pack("<Q", value)
 
 
-def guid_message(guid):
+def guid_message(guid: str) -> bytes:
     raw = bytes.fromhex(guid.replace("-", ""))
     hi = int.from_bytes(raw[:8], "big")
     lo = int.from_bytes(raw[8:], "big")
     return field_fixed64(1, hi) + field_fixed64(2, lo)
 
 
-def parse(buf):
-    out = []
+def parse(buf: bytes) -> list:
+    out: list = []
     i = 0
     while i < len(buf):
         t = 0
@@ -71,20 +71,20 @@ def parse(buf):
                 shift += 7
                 if not (b & 0x80):
                     break
-            out.append((num, buf[i:i + ln]))
+            out.append((num, buf[i : i + ln]))
             i += ln
         elif wt == 5:
-            out.append((num, buf[i:i + 4]))
+            out.append((num, buf[i : i + 4]))
             i += 4
         elif wt == 1:
-            out.append((num, buf[i:i + 8]))
+            out.append((num, buf[i : i + 8]))
             i += 8
         else:
             break
     return out
 
 
-def try_parse(buf):
+def try_parse(buf: bytes) -> list | None:
     try:
         out = parse(buf)
     except Exception:
@@ -92,7 +92,7 @@ def try_parse(buf):
     return out
 
 
-def find_field(buf, target):
+def find_field(buf: bytes, target: int) -> bytes | None:
     fields = try_parse(buf)
     if fields is None:
         return None
@@ -106,7 +106,7 @@ def find_field(buf, target):
     return None
 
 
-def find_varint(buf, target):
+def find_varint(buf: bytes, target: int) -> int | None:
     fields = try_parse(buf)
     if fields is None:
         return None
@@ -120,7 +120,7 @@ def find_varint(buf, target):
     return None
 
 
-def parse_guid(b):
+def parse_guid(b: bytes) -> str | None:
     f = try_parse(b)
     if not f or len(f) != 2:
         return None
@@ -136,17 +136,17 @@ def parse_guid(b):
     return f"{h[0:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}"
 
 
-def grpc_frame(payload):
+def grpc_frame(payload: bytes) -> bytes:
     return b"\x00" + len(payload).to_bytes(4, "big") + payload
 
 
-def grpc_deframe(data):
+def grpc_deframe(data: bytes) -> bytes | None:
     payload = None
     i = 0
     while i + 5 <= len(data):
         flag = data[i]
-        ln = int.from_bytes(data[i + 1:i + 5], "big")
+        ln = int.from_bytes(data[i + 1 : i + 5], "big")
         if flag == 0:
-            payload = data[i + 5:i + 5 + ln]
+            payload = data[i + 5 : i + 5 + ln]
         i += 5 + ln
     return payload

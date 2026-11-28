@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rootbot-framework"
+version = "0.2.0"
+description = "A framework for building bots for Root (rootapp.com): run a normal user account headlessly as a bot, with a full music bot as the reference example."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "driannsa" }]
+dependencies = []
+
+[project.optional-dependencies]
+voice = ["livekit==1.3.0"]
+music = ["livekit==1.3.0", "yt-dlp"]
+dev = ["mypy", "ruff"]
+
+[tool.setuptools.packages.find]
+include = ["rootbot*"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*.py" = ["E402"]
+
+[tool.mypy]
+python_version = "3.11"
+disallow_untyped_defs = true
+warn_return_any = true
+warn_unused_ignores = true
+no_implicit_optional = true
+check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = "livekit.*"
+ignore_missing_imports = true

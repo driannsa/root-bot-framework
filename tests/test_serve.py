@@ -8,8 +8,8 @@ sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from examples.musicbot import musicbot as bot_module
-from rootbot import wire
 from examples.musicbot.musicbot import ServeBot, progress_bar, smart_shuffle
+from rootbot import wire
 from rootbot.chat import ChatWatcher
 from rootbot.client import RootApi
 
@@ -22,7 +22,11 @@ TB = "bbbbbbbb-6666-4666-8666-666666666666"
 USER = "cccccccc-7777-4777-8777-777777777777"
 BOT = "dddddddd-8888-4888-8888-888888888888"
 
-CFG = {"community_id": CA, "container_id": VA, "communities": [{"id": CA, "name": "Alpha"}]}
+CFG = {
+    "community_id": CA,
+    "container_id": VA,
+    "communities": [{"id": CA, "name": "Alpha"}],
+}
 
 passed = []
 
@@ -34,7 +38,9 @@ def check(name, cond):
 
 def test_list_communities_parse():
     def packet(cid, name):
-        return wire.field_bytes(3, wire.guid_message(cid)) + wire.field_bytes(6, name.encode())
+        return wire.field_bytes(3, wire.guid_message(cid)) + wire.field_bytes(
+            6, name.encode()
+        )
 
     resp = b"".join(
         wire.field_bytes(10, wire.field_bytes(10, packet(cid, name)))
@@ -86,7 +92,7 @@ def test_watcher_multi_community():
     w.send(TB, "pong")
     check("watcher send routes community", api.sent == [(TB, CB, "pong")])
     api.store[TA].append(msg("m5", USER, "!help"))
-    n = w.add_container(TA, CA)
+    w.add_container(TA, CA)
     check("watcher re-prime no replay", w.poll() == [])
 
 
@@ -119,7 +125,9 @@ def test_follow_me_per_community():
     api = FakeServeApi()
     api.presence[(CB, VB)] = [USER]
     bot = make_bot(api)
-    check("follow-me finds author in own community", bot.find_author_voice(USER, CB) == VB)
+    check(
+        "follow-me finds author in own community", bot.find_author_voice(USER, CB) == VB
+    )
     check("follow-me ignores other community", bot.find_author_voice(USER, CA) is None)
 
 
@@ -134,9 +142,15 @@ def test_discover_api_and_fallback():
     comms, source = bot.discover()
     check("discover source api", source == "api")
     check("discover both communities", set(comms) == {CA, CB})
-    check("discover appends home voice container", VA in [c["id"] for c in comms[CA]["channels"]])
+    check(
+        "discover appends home voice container",
+        VA in [c["id"] for c in comms[CA]["channels"]],
+    )
     bot.communities = comms
-    check("container map spans communities", bot.container_map() == {TA: CA, VA: CA, TB: CB})
+    check(
+        "container map spans communities",
+        bot.container_map() == {TA: CA, VA: CA, TB: CB},
+    )
 
     api2 = FakeServeApi()
     api2.communities = []
@@ -164,7 +178,11 @@ def test_gate_uses_voice_community():
     bot.voice_community = CA
     api.presence[(CA, VA)] = [USER]
     inside = {"user_id": USER, "container_id": TA, "community_id": CA}
-    outside = {"user_id": "eeeeeeee-9999-4999-8999-999999999999", "container_id": TB, "community_id": CB}
+    outside = {
+        "user_id": "eeeeeeee-9999-4999-8999-999999999999",
+        "container_id": TB,
+        "community_id": CB,
+    }
 
     async def go():
         ok_in = await bot.gate(inside)
@@ -174,7 +192,10 @@ def test_gate_uses_voice_community():
     ok_in, ok_out = asyncio.run(go())
     check("gate admits voice member", ok_in is True)
     check("gate refuses other-community user while playing", ok_out is False)
-    check("gate refusal message sent", bot.watcher.sent and "voice channel" in bot.watcher.sent[0][1])
+    check(
+        "gate refusal message sent",
+        bot.watcher.sent and "voice channel" in bot.watcher.sent[0][1],
+    )
 
 
 def track(vid, title=None, author="X"):
@@ -196,7 +217,14 @@ def test_smart_shuffle_spread():
             "container_id": TA,
         }
 
-    queue = [item("A", 1), item("A", 2), item("A", 3), item("B", 1), item("B", 2), item("C", 1)]
+    queue = [
+        item("A", 1),
+        item("A", 2),
+        item("A", 3),
+        item("B", 1),
+        item("B", 2),
+        item("C", 1),
+    ]
     out = smart_shuffle(queue, avoid_first="A")
     check(
         "smart shuffle keeps all tracks",
@@ -223,7 +251,11 @@ def test_cmd_shuffle_announces():
     api = FakeServeApi()
     bot = make_bot(api)
     bot.watcher = StubWatcher()
-    bot.queue = [track("v1", "One", "A"), track("v2", "Two", "A"), track("v3", "Three", "B")]
+    bot.queue = [
+        track("v1", "One", "A"),
+        track("v2", "Two", "A"),
+        track("v3", "Three", "B"),
+    ]
     bot.queue = [bot.make_item(t, {"container_id": TA}) for t in bot.queue]
     asyncio.run(bot.cmd_shuffle({"container_id": TA}))
     check("shuffle announce", bot.watcher.sent[-1][1] == "Smart-shuffled the queue.")
@@ -321,7 +353,8 @@ def test_autoplay_no_refill_cases():
         bot_module.lavalink_resolve = orig
     check(
         "autoplay nothing-found announced once",
-        [t for _c, t in bot.watcher.sent].count("Autoplay: no related tracks found.") == 1,
+        [t for _c, t in bot.watcher.sent].count("Autoplay: no related tracks found.")
+        == 1,
     )
     bot2 = make_bot(api)
     bot2.watcher = StubWatcher()
@@ -479,7 +512,7 @@ def test_cards():
     lines = card.split("\n")
     check("np card fenced", lines[0] == "```" and lines[-1] == "```")
     check("np card header", lines[1].startswith("+- NOW PLAYING"))
-    check("np card fixed width", all(len(l) == 34 for l in lines[1:-1]))
+    check("np card fixed width", all(len(line) == 34 for line in lines[1:-1]))
     check("np card title", lines[2].startswith("| Song"))
     check("np card bar and times", "> 1:24 ====------ 3:35" in card)
     check("np card vol and queue", "Vol 100" in card and "Queue: 0" in card)
@@ -487,7 +520,7 @@ def test_cards():
     long_card = bot.np_card(dict(item, title="A" * 60), 0)
     check(
         "np card truncates long title",
-        all(len(l) == 34 for l in long_card.split("\n")[1:-1])
+        all(len(line) == 34 for line in long_card.split("\n")[1:-1])
         and "..." in long_card,
     )
 
@@ -654,7 +687,7 @@ def test_dashboard_render():
     lines = idle.split("\n")
     check("dash render fenced", lines[0] == "```" and lines[-1] == "```")
     check("dash render header", "MUSIC DASHBOARD" in lines[1])
-    check("dash render fixed width", all(len(l) == 34 for l in lines[1:-1]))
+    check("dash render fixed width", all(len(line) == 34 for line in lines[1:-1]))
     check("dash render idle", "Status: IDLE" in idle and "Nothing playing" in idle)
     check("dash render idle hint", "!play <song> to start" in idle)
     check(
@@ -709,8 +742,18 @@ def test_dashboard_create_and_pin():
 
 def test_dashboard_adopt():
     existing = [
-        {"id": "old-1", "user_id": USER, "content": "🎛️ Music Dashboard\nforged", "container_id": TA},
-        {"id": "old-2", "user_id": BOT, "content": "🎛️ Music Dashboard\n💤 Idle\nstale", "container_id": TA},
+        {
+            "id": "old-1",
+            "user_id": USER,
+            "content": "🎛️ Music Dashboard\nforged",
+            "container_id": TA,
+        },
+        {
+            "id": "old-2",
+            "user_id": BOT,
+            "content": "🎛️ Music Dashboard\n💤 Idle\nstale",
+            "container_id": TA,
+        },
     ]
     bot = make_dash_bot(existing=existing)
     asyncio.run(bot.setup_dashboard())
@@ -784,13 +827,14 @@ def test_clean_query_root_links():
     wrapped = "[https://youtu.be/EvyCnYHYwXk?si=YWajey27H7EUC8p2](root://external/0)"
     check(
         "clean wrapped youtu.be",
-        clean_query(wrapped)
-        == "https://youtu.be/EvyCnYHYwXk?si=YWajey27H7EUC8p2",
+        clean_query(wrapped) == "https://youtu.be/EvyCnYHYwXk?si=YWajey27H7EUC8p2",
     )
     check("clean wrapped video id", youtube_id(clean_query(wrapped)) == "EvyCnYHYwXk")
     bare = "https://youtu.be/YmHZl03a_Yo?si=ZpN5q6t5dqMoTUYc"
     check("clean bare youtu.be si", clean_query(bare) == bare)
-    wrapped_watch = "[https://www.youtube.com/watch?v=dQw4w9WgXcQ&si=abc](root://external/0)"
+    wrapped_watch = (
+        "[https://www.youtube.com/watch?v=dQw4w9WgXcQ&si=abc](root://external/0)"
+    )
     check(
         "clean wrapped watch",
         clean_query(wrapped_watch)
@@ -801,7 +845,9 @@ def test_clean_query_root_links():
         youtube_id(clean_query(wrapped_watch)) == "dQw4w9WgXcQ",
     )
     bracket_search = "never gonna [give] you up"
-    check("clean bracket search untouched", clean_query(bracket_search) == bracket_search)
+    check(
+        "clean bracket search untouched", clean_query(bracket_search) == bracket_search
+    )
     check("clean plain search untouched", clean_query("lofi beats") == "lofi beats")
 
     seen = []
@@ -891,8 +937,12 @@ def run_scripted(elapsed_seq, interrupt_on=None, stop_on=None, duration=200000):
     bot_module.open_stream = fake_open
     try:
         item = bot.make_item(
-            {"title": "T", "url": "https://www.youtube.com/watch?v=vT",
-             "duration": duration, "author": "A"},
+            {
+                "title": "T",
+                "url": "https://www.youtube.com/watch?v=vT",
+                "duration": duration,
+                "author": "A",
+            },
             {"container_id": TA},
         )
         bot.queue = [item]
