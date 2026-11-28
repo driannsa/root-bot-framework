@@ -45,6 +45,81 @@
   --vp-badge-tip-text: #1f8cbd;
 }
 
+// The reference theme is light, so dark mode must render the same paper.
+// The theme flips a second palette under [data-theme=dark] (near-white
+// base text, inverted neutrals, pale accent text, dark code surfaces);
+// left alone, that palette lands on the light paper and contrast breaks.
+// Every flipped variable is pinned back to its light value here, under a
+// higher-specificity selector so order cannot undo it.
+html[data-theme='dark'] {
+  --code-c-bg: #efedea;
+  --code-c-text: #24292e;
+  --vp-c-black: #000;
+  --vp-c-white: #fff;
+  --vp-c-neutral: var(--vp-c-black);
+  --vp-c-text: #3c3c43;
+  --vp-c-text-mute: #67676c;
+  --vp-c-gray: #dddde3;
+  --vp-c-gray-dark: #ebebef;
+  --vp-c-gray-light: #e4e4e9;
+  --vp-c-gray-soft: #8e96aa24;
+  --vp-c-blue-bg: var(--vp-c-indigo-3);
+  --vp-c-blue-hover: #2d98ba;
+  --vp-c-blue-soft: var(--vp-c-indigo-soft);
+  --vp-c-blue-text: var(--vp-c-indigo-1);
+  --vp-c-green-1: #18794e;
+  --vp-c-green-2: #299764;
+  --vp-c-green-3: #30a46c;
+  --vp-c-green-bg: #30a46c;
+  --vp-c-green-hover: #299764;
+  --vp-c-green-soft: #10b98124;
+  --vp-c-green-text: var(--vp-c-green-1);
+  --vp-c-grey-bg: #ebebef;
+  --vp-c-grey-hover: #e4e4e9;
+  --vp-c-grey-soft: var(--vp-c-default-soft);
+  --vp-c-grey-text: var(--vp-c-text-mute);
+  --vp-c-indigo-1: #3451b2;
+  --vp-c-indigo-2: #3a5ccc;
+  --vp-c-indigo-3: #5672cd;
+  --vp-c-indigo-bg: #5672cd;
+  --vp-c-indigo-hover: #3a5ccc;
+  --vp-c-indigo-soft: #646cff24;
+  --vp-c-indigo-text: var(--vp-c-indigo-1);
+  --vp-c-orange-1: #9a4224;
+  --vp-c-orange-2: #b95a00;
+  --vp-c-orange-3: #c16200;
+  --vp-c-orange-soft: #f9731624;
+  --vp-c-purple-1: #6f42c1;
+  --vp-c-purple-2: #7e4cc9;
+  --vp-c-purple-hover: #7e4cc9;
+  --vp-c-purple-soft: #9f7aea24;
+  --vp-c-purple-text: var(--vp-c-purple-1);
+  --vp-c-red-1: #b8272c;
+  --vp-c-red-2: #d5393e;
+  --vp-c-red-3: #e0575b;
+  --vp-c-red-bg: #e0575b;
+  --vp-c-red-hover: #d5393e;
+  --vp-c-red-text: var(--vp-c-red-1);
+  --vp-c-yellow-1: #915930;
+  --vp-c-yellow-2: #946300;
+  --vp-c-yellow-3: #9f6a00;
+  --vp-c-yellow-bg: #c28100;
+  --vp-c-yellow-hover: #946300;
+  --vp-c-yellow-soft: #eab30824;
+  --vp-c-yellow-text: var(--vp-c-yellow-1);
+}
+
+// Code highlighting has its own dark variant; keep the light one.
+html[data-theme='dark'] .shiki span {
+  color: var(--shiki-light, inherit);
+  font-weight: var(--shiki-light-font-weight, inherit);
+  text-decoration: var(--shiki-light-text-decoration, inherit);
+}
+
+html[data-theme='dark'] div[data-highlighter='shiki'] {
+  background-color: var(--code-c-bg, var(--shiki-light-bg));
+}
+
 // Type: one sans face, semibold headings, relaxed body measure.
 .vp-navbar-title {
   font-weight: 600;
