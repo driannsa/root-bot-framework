@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs'
 import { defineUserConfig } from 'vuepress'
-import { webpackBundler } from '@vuepress/bundler-webpack'
+import { viteBundler } from '@vuepress/bundler-vite'
 import { defaultTheme } from '@vuepress/theme-default'
 
 const SITE_URL = 'https://driannsa.github.io'
@@ -55,6 +55,9 @@ const seoPlugin = {
 
 export default defineUserConfig({
   lang: 'en-US',
+  // VuePress rc.33 no longer auto-loads .vuepress/styles/index.scss;
+  // it must be pointed at explicitly or the custom theme never applies.
+  userStyle: '.vuepress/styles/index.scss',
   title: 'RootBot Framework',
   description:
     'A framework for building bots for Root: run a normal user account headlessly as a bot — Bearer-token grpc-web auth, polled chat commands, LiveKit voice — with a full music bot included as the reference example.',
@@ -89,42 +92,61 @@ export default defineUserConfig({
     ],
   ],
 
-  bundler: webpackBundler(),
+  bundler: viteBundler({
+    viteOptions: {
+      ssr: {
+        // theme-default rc.142's client helpers import bundler-only aliases
+        // (@temp/*, vuepress/client); they must be bundled into the SSR
+        // build instead of left external, or Node fails on '@internal/routes'.
+        noExternal: ['@vuepress/theme-helper', '@vuepress/helper'],
+      },
+    },
+  }),
 
   plugins: [seoPlugin],
 
   theme: defaultTheme({
     logo: '/logo.svg',
-    repo: 'driannsa/root-bot-framework',
+    // rc.142: the repo shortcut is gone; the GitHub link is a social link,
+    // and the navbar option was renamed from `navbar` to `nav`.
+    socialLinks: [
+      {
+        icon: 'github',
+        link: 'https://github.com/driannsa/root-bot-framework',
+        ariaLabel: 'GitHub repository',
+      },
+    ],
 
-    navbar: [
+    nav: [
       { text: 'Home', link: '/' },
       { text: 'Guide', link: '/guide/' },
       { text: 'Reference', link: '/reference/architecture' },
     ],
 
+    // theme-default rc.142 sidebar format: groups take `items`, and every
+    // item must be an object — plain string paths crash its addBase().
     sidebar: {
       '/guide/': [
         {
           text: 'Guide',
-          children: [
-            '/guide/',
-            '/guide/token-capture',
-            '/guide/lavalink',
-            '/guide/configuration',
-            '/guide/deployment',
-            '/guide/troubleshooting',
-            '/guide/limits',
+          items: [
+            { text: 'Getting Started', link: '/guide/' },
+            { text: 'Token Capture', link: '/guide/token-capture' },
+            { text: 'Lavalink', link: '/guide/lavalink' },
+            { text: 'Configuration', link: '/guide/configuration' },
+            { text: 'Deployment', link: '/guide/deployment' },
+            { text: 'Troubleshooting', link: '/guide/troubleshooting' },
+            { text: 'Limits', link: '/guide/limits' },
           ],
         },
       ],
       '/reference/': [
         {
           text: 'Reference',
-          children: [
-            '/reference/architecture',
-            '/reference/library',
-            '/reference/musicbot',
+          items: [
+            { text: 'Architecture', link: '/reference/architecture' },
+            { text: 'Library', link: '/reference/library' },
+            { text: 'Music Bot', link: '/reference/musicbot' },
           ],
         },
       ],

@@ -4,107 +4,103 @@
 // one amber accent (a VU meter / on-air lamp, from the audio the bot plays),
 // IBM Plex Sans for reading and JetBrains Mono for code, the wordmark and
 // display type. Chrome stays quiet; the terminal card carries the character.
+//
+// Written against the @vuepress/theme-default rc.142 API (--vp-* variables,
+// .vp-* classes, [data-theme=dark]).
 
 :root {
-  --font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-family-code: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, monospace;
+  --vp-font-family-base: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --vp-font-family-mono: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, monospace;
 
-  --c-brand: #b45309;
-  --c-brand-light: #d97706;
+  --vp-c-brand: #b45309;
+  --vp-c-brand-hover: #d97706;
+  --vp-c-brand-bg: #b45309;
+  --vp-c-brand-soft: rgba(180, 83, 9, 0.12);
 
-  --c-bg: #fbfbfa;
-  --c-bg-light: #f4f4f1;
-  --c-bg-lighter: #ececea;
-  --c-bg-dark: #e3e3df;
-  --c-bg-arrow: #8a8f98;
+  --vp-c-bg: #fbfbfa;
+  --vp-c-bg-alt: #f4f4f1;
+  --vp-c-bg-soft: #ececea;
+  --vp-c-bg-elv: #ffffff;
 
-  --c-text: #1d2129;
-  --c-text-light: #4a5058;
-  --c-text-lighter: #6d747e;
-  --c-text-quotes: #3c424b;
+  --vp-c-text-1: #1d2129;
+  --vp-c-text-2: #4a5058;
+  --vp-c-text-3: #6d747e;
 
-  --c-border: #e0e0dc;
-  --c-border-dark: #cfcfc9;
-  --c-divider: #e6e6e2;
+  --vp-c-border: #e0e0dc;
+  --vp-c-border-hard: #cfcfc9;
+  --vp-c-divider: #e6e6e2;
 
-  --code-bg-color: #f1f0eb;
-  --code-hl-bg-color: rgba(180, 83, 9, 0.12);
+  --vp-code-bg: #f1f0eb;
+  --vp-code-block-bg: #f1f0eb;
+  --vp-code-line-highlight-color: rgba(180, 83, 9, 0.12);
+  --vp-code-font-size: 0.85em;
 
-  --c-tip: #b45309;
-  --c-badge-tip: #b45309;
-
-  --content-width: 46rem;
-  --homepage-width: 64rem;
+  --vp-c-tip: #b45309;
+  --vp-badge-tip-bg: rgba(180, 83, 9, 0.12);
+  --vp-badge-tip-border: rgba(180, 83, 9, 0.3);
+  --vp-badge-tip-text: #b45309;
 }
 
-html.dark {
-  --c-brand: #f5b544;
-  --c-brand-light: #ffc95e;
+[data-theme='dark'] {
+  --vp-c-brand: #f5b544;
+  --vp-c-brand-hover: #ffc95e;
+  --vp-c-brand-bg: #f5b544;
+  --vp-c-brand-soft: rgba(245, 181, 68, 0.14);
 
-  --c-bg: #0f1114;
-  --c-bg-light: #16191e;
-  --c-bg-lighter: #1d2127;
-  --c-bg-dark: #262b33;
-  --c-bg-arrow: #5c636e;
+  --vp-c-bg: #0f1114;
+  --vp-c-bg-alt: #16191e;
+  --vp-c-bg-soft: #1d2127;
+  --vp-c-bg-elv: #262b33;
 
-  --c-text: #e8eaed;
-  --c-text-light: #b6bcc4;
-  --c-text-lighter: #9aa0aa;
-  --c-text-quotes: #c3c8cf;
+  --vp-c-text-1: #e8eaed;
+  --vp-c-text-2: #b6bcc4;
+  --vp-c-text-3: #9aa0aa;
 
-  --c-border: #262b33;
-  --c-border-dark: #333a44;
-  --c-divider: #21262d;
+  --vp-c-border: #262b33;
+  --vp-c-border-hard: #333a44;
+  --vp-c-divider: #21262d;
 
-  --code-bg-color: #171a1f;
-  --code-hl-bg-color: rgba(245, 181, 68, 0.14);
+  --vp-code-bg: #171a1f;
+  --vp-code-block-bg: #171a1f;
+  --vp-code-line-highlight-color: rgba(245, 181, 68, 0.14);
 
-  --c-tip: #f5b544;
-  --c-badge-tip: #b45309;
+  --vp-c-tip: #f5b544;
+  --vp-badge-tip-bg: rgba(245, 181, 68, 0.14);
+  --vp-badge-tip-border: rgba(245, 181, 68, 0.3);
+  --vp-badge-tip-text: #f5b544;
 }
 
 // Wordmark and display type in mono — the signature of the terminal world.
-.site-name {
-  font-family: var(--font-family-code);
+.vp-navbar-title {
+  font-family: var(--vp-font-family-mono);
   font-weight: 600;
   letter-spacing: -0.02em;
 }
 
-.home .hero h1 {
-  font-family: var(--font-family-code);
+.vp-hero .heading {
+  font-family: var(--vp-font-family-mono);
   font-weight: 600;
   letter-spacing: -0.03em;
 }
 
-.home .hero .description {
-  max-width: 38rem;
-  color: var(--c-text-light);
-}
-
 // Feature cards: hairline boxes, no soft shadows, mono titles.
-.home .feature {
-  border: 1px solid var(--c-border);
-  border-radius: 10px;
-  background: var(--c-bg);
-  padding: 1.25rem 1.5rem;
-  transition: border-color 0.15s ease;
+.vp-feature {
+  border-color: var(--vp-c-border);
+  background-color: var(--vp-c-bg);
 }
 
-.home .feature:hover {
-  border-color: var(--c-brand);
+.vp-feature:hover {
+  border-color: var(--vp-c-brand);
 }
 
-.home .feature h2 {
-  font-family: var(--font-family-code);
+.vp-feature .title {
+  font-family: var(--vp-font-family-mono);
   font-size: 0.98rem;
   font-weight: 600;
-  border-bottom: none;
-  padding-bottom: 0;
-  margin-top: 0.25rem;
 }
 
-.home .feature p {
-  color: var(--c-text-light);
+.vp-feature .details {
+  color: var(--vp-c-text-2);
   font-size: 0.92rem;
   line-height: 1.55;
 }
@@ -124,7 +120,7 @@ html.dark {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  font-family: var(--font-family-code);
+  font-family: var(--vp-font-family-mono);
   font-size: 0.78rem;
   color: #9aa0aa;
   padding-bottom: 0.75rem;
@@ -143,7 +139,7 @@ html.dark {
 .term-card pre {
   background: transparent;
   color: #e8eaed;
-  font-family: var(--font-family-code);
+  font-family: var(--vp-font-family-mono);
   font-size: 0.82rem;
   line-height: 1.5;
   margin: 0;
@@ -156,31 +152,23 @@ html.dark {
 
 .term-caption {
   font-size: 0.85rem;
-  color: var(--c-text-lighter);
+  color: var(--vp-c-text-3);
   margin-top: -1.25rem;
   margin-bottom: 2rem;
 }
 
 // Code and content polish.
-.theme-default-content code {
-  font-size: 0.85em;
-}
-
 div[class*='language-'] {
   border-radius: 10px;
 }
 
-.theme-default-content h2 {
-  border-bottom: 1px solid var(--c-divider);
-}
-
-.sidebar-item.active {
-  color: var(--c-brand);
+.vp-content h2 {
+  border-bottom: 1px solid var(--vp-c-divider);
 }
 
 a:focus-visible,
 button:focus-visible {
-  outline: 2px solid var(--c-brand);
+  outline: 2px solid var(--vp-c-brand);
   outline-offset: 2px;
 }
 
