@@ -1,15 +1,14 @@
 ---
 title: "Standards: v1 scope, done and deferred"
-description: "How the Bot Framework Engineering Standards (STANDARDS.md) map onto this codebase: which v1 items are done, which are deferred and why, and the answers recon gave to the open platform questions."
+description: "How the Bot Framework Engineering Standards map onto this codebase: which v1 items are done, which are deferred and why, and the answers recon gave to the open platform questions."
 ---
 
 # Standards Mapping
 
-The repo carries the full engineering standard as
-[STANDARDS.md](https://github.com/driannsa/root-bot-framework/blob/main/STANDARDS.md).
-Its v1 scope is sections 1–8, 12, 13 (logging), 15, 21 (core), 22, 23,
-31, 32, 34 and 35. This page maps those items to the code honestly:
-done, or deferred with the reason.
+This codebase is reviewed against the Bot Framework Engineering
+Standards. Its v1 scope is sections 1–8, 12, 13 (logging), 15, 21
+(core), 22, 23, 31, 32, 34 and 35. This page maps those items to the
+code honestly: done, or deferred with the reason.
 
 ## v1 items: done
 

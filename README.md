@@ -6,10 +6,9 @@ text-chat commands, and LiveKit voice. A complete music bot built on the
 framework is included as the reference example, the framework itself is
 bot-agnostic.
 
-The engineering standard this codebase is built and reviewed against
-lives in [STANDARDS.md](STANDARDS.md); the docs carry a
+The docs carry a
 [done/deferred mapping](https://driannsa.github.io/root-bot-framework/reference/standards)
-for it.
+for the engineering standard this codebase is reviewed against.
 
 ## Architecture
 
