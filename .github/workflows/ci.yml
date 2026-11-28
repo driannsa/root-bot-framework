@@ -17,10 +17,12 @@ jobs:
         with:
           python-version: "${{ matrix.python-version }}"
       - name: Install
-        # Upgrade pip first: pip-audit audits pip itself, and the runner's
-        # bundled pip (notably on 3.11) carries known vulnerabilities.
+        # Upgrade the runner's bundled packaging tools first: pip-audit
+        # audits the whole environment, and the setuptools/wheel bundled
+        # with the 3.11 runner carry known vulnerabilities (the project's
+        # own resolved dependency set audits clean).
         run: |
-          python -m pip install --upgrade pip
+          python -m pip install --upgrade pip setuptools wheel
           pip install -e ".[dev]"
       - name: Ruff format check
         run: ruff format --check rootbot examples tests
