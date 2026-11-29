@@ -24,10 +24,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import rootbot.config as config_module
 import rootbot.core.client as client_module
-from rootbot import wire
 from rootbot.bot import Bot
 from rootbot.clock import CallableClock, SystemClock
 from rootbot.config import BotConfig
+from rootbot.core import wire
 from rootbot.core.client import RetryPolicy, RootApi
 from rootbot.errors import AuthError, NetworkError, TokenMissingError
 from rootbot.logging import RedactingFormatter, register_secret

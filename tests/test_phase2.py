@@ -19,8 +19,8 @@ sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import rootbot.core.client as client_module
-from rootbot import wire
 from rootbot.config import BotConfig, SecretStr, load_config, load_token
+from rootbot.core import wire
 from rootbot.core.client import RootApi, _parse_message
 from rootbot.core.models import Channel, Message
 from rootbot.errors import (
@@ -91,7 +91,9 @@ def test_core_modules_do_not_import_wire():
                 names.append(node.module)
             elif isinstance(node, ast.Import):
                 names.extend(a.name for a in node.names)
-            assert not any(n == "rootbot.wire" or n == "wire" for n in names), rel
+            assert not any(
+                n in ("rootbot.wire", "rootbot.core.wire", "wire") for n in names
+            ), rel
 
 
 # --- T2.2: typed, validated configuration ---

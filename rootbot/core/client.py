@@ -8,7 +8,7 @@ import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
-from rootbot import wire
+from rootbot.core import wire
 from rootbot.errors import (
     APIError,
     AuthError,

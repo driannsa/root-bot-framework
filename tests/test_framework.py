@@ -10,10 +10,10 @@ sys.modules.setdefault("livekit", types.ModuleType("livekit"))
 sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from rootbot import wire
 from rootbot.bot import Bot
 from rootbot.config import BotConfig, load_config
 from rootbot.converters import convert, parse_duration, parse_int
+from rootbot.core import wire
 from rootbot.core.cache import EntityCache
 from rootbot.core.client import RetryPolicy, RootApi
 from rootbot.core.models import Member, Role, User

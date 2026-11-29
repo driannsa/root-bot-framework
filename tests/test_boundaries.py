@@ -38,7 +38,6 @@ PUBLIC_MODULES = [
     "rootbot.voiceio",
 ]
 PRIVATE_MODULES = {
-    "rootbot.wire",
     "rootbot.chat",
     "rootbot.core.wire",
     "rootbot.core.chat",

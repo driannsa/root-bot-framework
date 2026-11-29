@@ -632,9 +632,9 @@ def test_watchdog_leaves_playback_drops_to_the_loop():
 
 import logging
 
-from rootbot import wire
 from rootbot.config import dotenv_candidates, parse_dotenv
 from rootbot.converters import convert, parse_duration
+from rootbot.core import wire
 from rootbot.errors import ConversionError
 from rootbot.logging import RedactingFormatter, configure_logging
 from rootbot.music import Lavalink
