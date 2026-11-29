@@ -286,3 +286,164 @@ def test_second_ask_refusal_reaches_the_user_in_chat():
         assert bot._waiters == []
 
     asyncio.run(scenario())
+
+
+# --- Music-bot harness (shared by items 2 and 3) ----------------------
+
+import threading
+
+from examples.musicbot import musicbot as bot_module
+from examples.musicbot.musicbot import ServeBot
+from rootbot.testing import FakePlayer
+from rootbot.voiceio import PlaybackState, live_processes
+
+CFG = {
+    "community_id": CA,
+    "container_id": VA,
+    "communities": [{"id": CA, "name": "Alpha"}],
+}
+MSG = {"user_id": USER_A, "container_id": TA, "community_id": CA}
+
+
+class FakeServeApi:
+    def __init__(self):
+        self.presence = {}
+        self.communities = []
+        self.channels = {}
+        self.session_error = None
+        self.session_calls = 0
+
+    def webrtc_members(self, community_id, container_id):
+        return list(self.presence.get((community_id, container_id), []))
+
+    def list_communities(self):
+        return list(self.communities)
+
+    def list_channels(self, community_id):
+        return list(self.channels.get(community_id, []))
+
+    def session_create(self, community_id, container_id):
+        self.session_calls += 1
+        if self.session_error is not None:
+            raise self.session_error
+        return 2, "wss://fake.invalid", "fake-jwt"
+
+
+class StubWatcher:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, container_id, text):
+        self.sent.append((container_id, text))
+        return "sent-1"
+
+
+def make_serve_bot(clock=None):
+    bot = ServeBot(FakeServeApi(), dict(CFG))
+    bot.communities = {
+        CA: {"name": "Alpha", "channels": [{"id": VA, "name": "va", "type": 4}]},
+    }
+    bot.watcher = StubWatcher()
+    if clock is not None:
+        bot._clock_obj = clock
+    return bot
+
+
+def install_players(makers):
+    """Replace musicbot.Player with a factory over zero-arg makers."""
+    created = []
+
+    def factory(url, jwt):
+        player = makers[len(created)]()
+        created.append(player)
+        return player
+
+    orig = bot_module.Player
+    bot_module.Player = factory
+    return created, orig
+
+
+def serve_track(vid, title=None, duration=100_000):
+    return {
+        "title": title or vid,
+        "url": f"https://www.youtube.com/watch?v={vid}",
+        "duration": duration,
+        "author": "X",
+    }
+
+
+def _serve_msg(content, mid, user=USER_A):
+    return fake_message(mid, user, content, TA, CA)
+
+
+# --- Item 3: the watchdog stays quiet in healthy states ---------------
+
+
+def _watchdog_bot():
+    clock = FakeClock()
+    bot = make_serve_bot(clock=clock)
+    player = FakePlayer()
+    player.connected = True
+    bot.player = player
+    bot.voice_container = VA
+    bot.voice_community = CA
+    return clock, bot, player
+
+
+async def _drive_watchdog(bot, clock, ticks=5):
+    for _ in range(ticks):
+        clock.advance(bot_module.VOICE_WATCHDOG_SECONDS + 1)
+        await bot.voice_watchdog()
+        await _pump()
+    assert bot._reconnect_task is None
+
+
+def test_watchdog_quiet_while_paused():
+    async def scenario():
+        clock, bot, player = _watchdog_bot()
+        bot.current = bot.make_item(serve_track("v1"), MSG)
+        player.set_paused(True)
+        assert bot.playback_state is PlaybackState.PAUSED
+        bot.play_task = asyncio.ensure_future(asyncio.sleep(3600))
+        try:
+            await _drive_watchdog(bot, clock)
+        finally:
+            bot.play_task.cancel()
+            await asyncio.gather(bot.play_task, return_exceptions=True)
+        assert bot.player is player
+        assert bot.api.session_calls == 0
+
+    asyncio.run(scenario())
+
+
+def test_watchdog_quiet_while_idle():
+    async def scenario():
+        clock, bot, player = _watchdog_bot()
+        assert bot.playback_state is PlaybackState.IDLE
+        await _drive_watchdog(bot, clock)
+        # The watchdog did run (it registered the healthy session);
+        # it simply never escalated to a reconnect.
+        assert bot._voice_seen_connected is True
+        assert bot.player is player
+        assert bot.api.session_calls == 0
+
+    asyncio.run(scenario())
+
+
+def test_watchdog_quiet_between_tracks():
+    async def scenario():
+        clock, bot, player = _watchdog_bot()
+        # One track has ended, the next is queued, and the playback
+        # task is between items: current is None, the task lives.
+        bot.queue = [bot.make_item(serve_track("v2"), MSG)]
+        bot.play_task = asyncio.ensure_future(asyncio.sleep(3600))
+        try:
+            await _drive_watchdog(bot, clock)
+        finally:
+            bot.play_task.cancel()
+            await asyncio.gather(bot.play_task, return_exceptions=True)
+        assert bot.player is player
+        assert bot.api.session_calls == 0
+        assert len(bot.queue) == 1
+
+    asyncio.run(scenario())
