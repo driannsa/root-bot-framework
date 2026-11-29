@@ -442,6 +442,18 @@ def test_drop_during_playback_reconnects_and_resumes():
     assert live_processes() == []
 
 
+def _reconnect_state(bot, clock, attempts):
+    """One-line state dump for assert messages in the reconnect tests."""
+    return (
+        f"attempts={len(attempts)} clock.sleeps={clock.sleeps} "
+        f"clock.moment={clock.moment} player={bot.player!r} "
+        f"voice_container={bot.voice_container!r} "
+        f"voice_community={bot.voice_community!r} "
+        f"watcher.sent={bot.watcher.sent!r} "
+        f"live_processes={live_processes()!r}"
+    )
+
+
 def test_reconnect_exhaustion_clears_state_and_notifies():
     clock = FakeClock()
     bot = make_serve_bot(clock=clock)
@@ -463,35 +475,104 @@ def test_reconnect_exhaustion_clears_state_and_notifies():
     try:
 
         async def scenario():
+            # Event-based drive (Blocker 1 addendum): the signal
+            # that the reconnect sequence has exhausted is the
+            # exhaustion notify itself, which the watcher records
+            # as an asyncio.Event the moment it is sent. While
+            # waiting, the harness only keeps the machinery moving:
+            # pump the loop so the per-attempt executor round trips
+            # (session_create) land, and advance the fake clock in
+            # small steps so a backoff sleep fires whenever it
+            # registers. The old driver stopped advancing the clock
+            # after a fixed 300 iterations and fell back to a
+            # real-time wait_for: iterations burn at loop speed, so
+            # under load the budget ran out while an attempt was
+            # still in its executor round trip, the backoff sleep
+            # registered after the budget was gone, and nothing ever
+            # advanced the clock again — the task parked in
+            # FakeClock.sleep and the wait_for could only expire.
+            # The 30 s bound below is a hang guard, not a behaviour
+            # timeout: on expiry it raises, naming the wait and
+            # showing the state.
+            notified = asyncio.Event()
+
+            class NotifyWatcher(StubWatcher):
+                def send(self, container_id, text):
+                    message_id = super().send(container_id, text)
+                    if text == bot_module.VOICE_DROP_REPLY:
+                        notified.set()
+                    return message_id
+
+            bot.watcher = NotifyWatcher()
             task = asyncio.ensure_future(bot.reconnect_voice(notify_container=TA))
-            # Drive generously: each attempt needs an executor round
-            # trip (session_create) whose delivery takes a variable
-            # number of loop yields on a loaded machine, and the
-            # clock may only be advanced once the backoff sleep is
-            # registered. The wait_for is a harness bound, not a
-            # behaviour sleep.
-            for _ in range(300):
+            loop = asyncio.get_running_loop()
+            guard = loop.time() + 30.0
+            while not notified.is_set() and not task.done():
                 await _pump(10)
-                if task.done():
+                if notified.is_set() or task.done():
                     break
-                clock.advance(1)
-            return await asyncio.wait_for(task, timeout=10)
+                clock.advance(0.25)
+                if loop.time() > guard:
+                    raise AssertionError(
+                        "hang guard expired waiting for the reconnect "
+                        "exhaustion notify (VOICE_DROP_REPLY) or the "
+                        "reconnect task to finish: "
+                        f"{_reconnect_state(bot, clock, attempts)} "
+                        f"task.done()={task.done()}"
+                    )
+            # The notify is sent just before the return; let the
+            # task hand back its result (or raise its real error).
+            while not task.done():
+                await _pump(10)
+                if loop.time() > guard:
+                    raise AssertionError(
+                        "hang guard expired waiting for the reconnect "
+                        "task to return after the exhaustion notify: "
+                        f"{_reconnect_state(bot, clock, attempts)}"
+                    )
+            return task.result()
 
         result = asyncio.run(scenario())
     finally:
         bot_module.Player = orig_player
-    assert result is False
-    assert len(attempts) == bot_module.RECONNECT_MAX_ATTEMPTS
+    assert result is False, (
+        f"expected reconnect exhaustion to return False: "
+        f"{_reconnect_state(bot, clock, attempts)}"
+    )
+    assert len(attempts) == bot_module.RECONNECT_MAX_ATTEMPTS, (
+        f"expected {bot_module.RECONNECT_MAX_ATTEMPTS} join attempts: "
+        f"{_reconnect_state(bot, clock, attempts)}"
+    )
     # Full-jitter backoff with rand == 1: base 1s doubling, cap 30s.
-    assert clock.sleeps == [1.0, 2.0, 4.0, 8.0]
-    assert all(0.0 <= s <= 30.0 for s in clock.sleeps)
+    assert clock.sleeps == [1.0, 2.0, 4.0, 8.0], (
+        f"expected backoff sleeps [1.0, 2.0, 4.0, 8.0]: "
+        f"{_reconnect_state(bot, clock, attempts)}"
+    )
+    assert all(0.0 <= s <= 30.0 for s in clock.sleeps), (
+        f"expected every backoff sleep within the 30s cap: "
+        f"{_reconnect_state(bot, clock, attempts)}"
+    )
     # Clean idle: no player, no voice target, no orphan processes,
     # and the channel was told.
-    assert bot.player is None
-    assert bot.voice_container is None
-    assert bot.voice_community is None
-    assert (TA, bot_module.VOICE_DROP_REPLY) in bot.watcher.sent
-    assert live_processes() == []
+    assert bot.player is None, (
+        f"expected no player after exhaustion: {_reconnect_state(bot, clock, attempts)}"
+    )
+    assert bot.voice_container is None, (
+        f"expected the voice container cleared after exhaustion: "
+        f"{_reconnect_state(bot, clock, attempts)}"
+    )
+    assert bot.voice_community is None, (
+        f"expected the voice community cleared after exhaustion: "
+        f"{_reconnect_state(bot, clock, attempts)}"
+    )
+    assert (TA, bot_module.VOICE_DROP_REPLY) in bot.watcher.sent, (
+        f"expected the exhaustion notify to be sent: "
+        f"{_reconnect_state(bot, clock, attempts)}"
+    )
+    assert live_processes() == [], (
+        f"expected no orphan processes after exhaustion: "
+        f"{_reconnect_state(bot, clock, attempts)}"
+    )
 
 
 def test_watchdog_detects_silent_drop_and_reconnects():
