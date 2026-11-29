@@ -603,9 +603,7 @@ class StubWatcher:
 
 
 def make_serve_bot(api=None):
-    bot = ServeBot(
-        api or FakeServeApi(), dict(CFG), voice_backend=FakeVoiceBackend()
-    )
+    bot = ServeBot(api or FakeServeApi(), dict(CFG), voice_backend=FakeVoiceBackend())
     bot.communities = {
         CA: {"name": "Alpha", "channels": [{"id": VA, "name": "va", "type": 4}]},
         CB: {"name": "Beta", "channels": [{"id": VB, "name": "vb", "type": 4}]},

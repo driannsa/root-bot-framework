@@ -10,9 +10,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from examples.musicbot import musicbot as bot_module
 from examples.musicbot.musicbot import ServeBot, progress_bar, smart_shuffle
 from rootbot.core import wire
-from rootbot.testing import FakeVoiceBackend
 from rootbot.core.chat import ChatWatcher
 from rootbot.core.client import RootApi
+from rootbot.testing import FakeVoiceBackend
 
 CA = "aaaaaaaa-1111-4111-8111-111111111111"
 CB = "bbbbbbbb-2222-4222-8222-222222222222"

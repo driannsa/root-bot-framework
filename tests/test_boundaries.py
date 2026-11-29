@@ -151,8 +151,7 @@ def test_examples_do_not_touch_framework_privates():
             # self._x is the example's own private and is fine.
             chained = isinstance(receiver, ast.Attribute)
             named = (
-                isinstance(receiver, ast.Name)
-                and receiver.id in _FRAMEWORK_RECEIVERS
+                isinstance(receiver, ast.Name) and receiver.id in _FRAMEWORK_RECEIVERS
             )
             if not (chained or named):
                 continue

@@ -1311,9 +1311,7 @@ def _serve_track(vid):
 
 
 def _make_serve_bot():
-    bot = ServeBot(
-        _FakeServeApi(), dict(MUSIC_CFG), voice_backend=FakeVoiceBackend()
-    )
+    bot = ServeBot(_FakeServeApi(), dict(MUSIC_CFG), voice_backend=FakeVoiceBackend())
     bot.communities = {
         CA: {"name": "Alpha", "channels": [{"id": VA, "name": "va", "type": 4}]},
     }
