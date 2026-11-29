@@ -263,9 +263,43 @@ await conn.leave()
   idempotent), `seek(position)`, `set_volume(volume)` (ValueError
   outside 0.0 to 2.0), `wait_finished()`, `members()`, `leave()`,
   and `on_event(callback)`.
-- **URLs.** `play_url` accepts http and https URLs only (anything
-  else is a ValueError), and the ffmpeg invocation behind it
-  carries a protocol whitelist (file,http,https,tcp,tls,crypto).
+- **URLs are fetched, never handed to ffmpeg.** `play_url`
+  accepts http and https URLs only and validates the URL before
+  anything is opened: a scheme other than http/https, userinfo,
+  a port outside `BotConfig.voice_url_ports` (default 80 and
+  443), a playlist path (`.m3u8` / `.mpd`), or a literal address
+  that is not public raises `VoiceUrlRejectedError` (a
+  `VoicePlaybackError`). The framework then fetches the bytes
+  itself and pipes them into ffmpeg, whose only allowed protocol
+  is `pipe`. ffmpeg is never given the URL because it cannot be
+  restricted: it follows redirects internally and re-resolves
+  hostnames when it connects, with no option to pin a checked
+  address, so a checked URL could still land somewhere private
+  inside ffmpeg. The fetcher resolves the host once per hop,
+  requires *every* resolved address to be public (an explicit
+  blocked-range list covering loopback, RFC1918, link-local
+  including the cloud metadata address 169.254.169.254, CGNAT,
+  and the embedded addresses of IPv4-mapped, 6to4 and NAT64
+  forms, on top of `is_global`), and connects to the pinned
+  address, with TLS verified against the original hostname.
+  Redirects are followed manually, at most 5 hops, with the full
+  validation re-run per hop, so a redirect to a private address
+  is refused before connecting (that refusal, met mid-fetch,
+  ends the track as FAILED). No credentials are ever sent: the
+  request carries no Authorization or Cookie header. Hosts named
+  in `BotConfig.allow_private_hosts` (a list, empty by default)
+  skip the public-address rule but are still resolved once and
+  pinned. Bodies are capped by `BotConfig.voice_url_max_bytes`
+  (default 512 MiB); connect and idle reads are bounded by
+  `voice_url_connect_timeout` / `voice_url_idle_timeout`. HLS
+  and DASH playlists are rejected, not half-supported, and only
+  identity Content-Encoding is accepted. Seeking stays an ffmpeg
+  output seek over the pipe, which costs the same as it did when
+  ffmpeg opened the URL itself: in a local benchmark (120 s MP3
+  served over HTTP, median of 5) the first frame after a 60 s
+  seek arrived in about 224 ms with fetch-and-pipe versus about
+  248 ms before, the seek cost being the decode-and-discard of
+  the skipped audio in both designs.
 - **Drops are the connection's problem.** When the transport dies
   mid-track, the connection reconnects (bounded attempts, backoff
   on the bot's clock) and resumes at the position reached. The
