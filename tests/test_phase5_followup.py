@@ -313,7 +313,7 @@ def test_bot_requires_satisfied_runs_the_handler():
 
 from examples.musicbot import musicbot as bot_module
 from examples.musicbot.musicbot import ServeBot
-from rootbot.testing import FakePlayer
+from rootbot.testing import FakePlayer, FakeVoiceBackend
 from rootbot.voice.session import live_processes
 
 VA = "aaaaaaaa-3333-4333-8333-333333333333"
@@ -359,7 +359,7 @@ class StubWatcher:
 
 
 def make_serve_bot(clock=None):
-    bot = ServeBot(FakeServeApi(), dict(CFG))
+    bot = ServeBot(FakeServeApi(), dict(CFG), voice_backend=FakeVoiceBackend())
     bot.communities = {
         CA: {"name": "Alpha", "channels": [{"id": VA, "name": "va", "type": 4}]},
     }
@@ -413,7 +413,7 @@ def test_drop_during_playback_reconnects_and_resumes():
     created, orig_player = install_players([FinishPlayer])
     drop = DropPlayer()
     try:
-        bot.player = drop
+        bot.preset_voice(drop)
         bot.voice_container = VA
         bot.voice_community = CA
         track = {
@@ -434,8 +434,8 @@ def test_drop_during_playback_reconnects_and_resumes():
         seek for _url, seek in created[0].streamed
     ]
     assert seeks == [0, 30.0]
-    assert bot.player is created[0]
-    assert bot.player.connected is True
+    assert bot._conn._player is created[0]
+    assert created[0].connected is True
     assert bot.voice_container == VA
     assert bot.current is None
     assert bot.queue == []
@@ -460,7 +460,7 @@ def test_reconnect_exhaustion_clears_state_and_notifies():
     bot._reconnect_rand = lambda: 1.0
     dead = FakePlayer()
     dead.connected = True
-    bot.player = dead
+    bot.preset_voice(dead)
     bot.voice_container = VA
     bot.voice_community = CA
     dead.simulate_drop()
@@ -554,7 +554,7 @@ def test_reconnect_exhaustion_clears_state_and_notifies():
     )
     # Clean idle: no player, no voice target, no orphan processes,
     # and the channel was told.
-    assert bot.player is None, (
+    assert bot._conn is None, (
         f"expected no player after exhaustion: {_reconnect_state(bot, clock, attempts)}"
     )
     assert bot.voice_container is None, (
@@ -580,7 +580,7 @@ def test_watchdog_detects_silent_drop_and_reconnects():
     bot = make_serve_bot(clock=clock)
     live = FakePlayer()
     live.connected = True
-    bot.player = live
+    bot.preset_voice(live)
     bot.voice_container = VA
     bot.voice_community = CA
     created, orig_player = install_players([FakePlayer])
@@ -600,8 +600,8 @@ def test_watchdog_detects_silent_drop_and_reconnects():
         asyncio.run(scenario())
     finally:
         bot_module.Player = orig_player
-    assert bot.player is created[0]
-    assert bot.player.connected is True
+    assert bot._conn._player is created[0]
+    assert created[0].connected is True
     assert bot._reconnect_task is None
 
 
@@ -610,7 +610,7 @@ def test_watchdog_leaves_playback_drops_to_the_loop():
     bot = make_serve_bot(clock=clock)
     dead = FakePlayer()
     dead.connected = True
-    bot.player = dead
+    bot.preset_voice(dead)
     bot.voice_container = VA
     bot.voice_community = CA
 
@@ -623,7 +623,7 @@ def test_watchdog_leaves_playback_drops_to_the_loop():
         assert bot._reconnect_task is None
 
     asyncio.run(scenario())
-    assert bot.player is dead
+    assert bot._conn._player is dead
 
 
 # --- Item 0: coverage margin for the modules Phase 5 left thin -----
