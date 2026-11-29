@@ -11,6 +11,8 @@ from typing import Any
 
 from livekit import rtc
 
+from rootbot.voiceio import ChunkedStreamSource, OwnedProcess, spawn_process
+
 __all__ = ["Player", "scale_pcm"]
 
 SAMPLE_RATE = 48000
@@ -37,16 +39,25 @@ def scale_pcm(data: bytes, gain: float) -> bytes:
 
 
 class Player:
+    """The LiveKit implementation of the ``VoicePlayer`` protocol.
+
+    Every child process (ffmpeg, yt-dlp) is an ``OwnedProcess``
+    created through ``spawn_process`` (ADR-005): ``stop_current``
+    terminates and reaps them, and ``play_process`` reaps the
+    conversion process when playback ends.
+    """
+
     def __init__(self, url: str, jwt: str):
         self.room = rtc.Room()
         self.source = rtc.AudioSource(SAMPLE_RATE, CHANNELS)
         self.url = url
         self.jwt = jwt
-        self.proc: subprocess.Popen[bytes] | None = None
-        self.feed: subprocess.Popen[bytes] | None = None
+        self.proc: OwnedProcess | None = None
+        self.feed: OwnedProcess | None = None
         self.task = None
         self.gain: float = 1.0
         self.paused: bool = False
+        self.connected: bool = False
         self.play_started: float | None = None
         self.pause_accum: float = 0.0
         self.pause_began: float | None = None
@@ -57,6 +68,7 @@ class Player:
         track = rtc.LocalAudioTrack.create_audio_track("music", self.source)
         opts = rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE)
         await self.room.local_participant.publish_track(track, opts)
+        self.connected = True
 
     async def play_tone(self, seconds: float = 10, freq: float = 440) -> None:
         total = int(SAMPLE_RATE * seconds)
@@ -89,13 +101,16 @@ class Player:
             elapsed -= time.monotonic() - self.pause_began
         return max(0.0, elapsed)
 
-    async def play_process(self, proc: subprocess.Popen[bytes]) -> None:
+    async def play_process(self, proc: OwnedProcess) -> None:
         self.proc = proc
         self.paused = False
         self.pause_began = None
         self.pause_accum = 0.0
         self.play_started = time.monotonic()
         chunk = SAMPLES_PER_FRAME * 2
+        stdout = proc.stdout
+        frames = ChunkedStreamSource(stdout, chunk) if stdout is not None else None
+        iterator = frames.__aiter__() if frames is not None else None
         try:
             while True:
                 if self.paused:
@@ -103,13 +118,11 @@ class Player:
                         break
                     await asyncio.sleep(0.1)
                     continue
-                stdout = proc.stdout
-                if stdout is None:
+                if iterator is None:
                     break
-                data = await asyncio.get_event_loop().run_in_executor(
-                    None, stdout.read, chunk
-                )
-                if not data:
+                try:
+                    data = await anext(iterator)
+                except StopAsyncIteration:
                     break
                 if len(data) < chunk:
                     data = data + b"\x00" * (chunk - len(data))
@@ -123,31 +136,41 @@ class Player:
             self.play_started = None
             self.paused = False
             self.pause_began = None
+            if proc.poll() is None:
+                # EOF on the pipe can land a moment before the child
+                # actually exits; wait briefly (in the executor, so
+                # the loop never blocks) to reap it deterministically.
+                # A child that outlives the wait stays owned here and
+                # is stopped by stop_current()/disconnect().
+                with contextlib.suppress(Exception):
+                    await asyncio.get_running_loop().run_in_executor(
+                        None, proc.wait, 2.0
+                    )
 
-    def to_pcm(self, source_stdout: Any, seek: float = 0) -> subprocess.Popen[bytes]:
+    def to_pcm(self, source_stdout: Any, seek: float = 0) -> OwnedProcess:
         args = ["ffmpeg", "-i", "pipe:0"]
         if seek and seek > 0:
             args += ["-ss", f"{seek:.2f}"]
         args += ["-f", "s16le", "-ar", str(SAMPLE_RATE), "-ac", str(CHANNELS), "pipe:1"]
-        return subprocess.Popen(
+        return spawn_process(
             args,
+            name="ffmpeg",
             stdin=source_stdout,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         )
 
-    def stream_feed(
-        self, feed_proc: subprocess.Popen[bytes], seek: float = 0
-    ) -> subprocess.Popen[bytes]:
+    def stream_feed(self, feed_proc: OwnedProcess, seek: float = 0) -> OwnedProcess:
         self.feed = feed_proc
         return self.to_pcm(feed_proc.stdout, seek=seek)
 
-    def stream_ytdlp(self, url: str, seek: float = 0) -> subprocess.Popen[bytes]:
+    def stream_ytdlp(self, url: str, seek: float = 0) -> OwnedProcess:
         ytdlp_bin = os.path.join(os.path.dirname(sys.executable), "yt-dlp")
         if not os.path.exists(ytdlp_bin):
             ytdlp_bin = "yt-dlp"
-        ytdlp = subprocess.Popen(
+        ytdlp = spawn_process(
             [ytdlp_bin, "-f", "bestaudio", "-o", "-", url],
+            name="yt-dlp",
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         )
@@ -159,10 +182,11 @@ class Player:
         for proc in (self.proc, self.feed):
             if proc:
                 with contextlib.suppress(Exception):
-                    proc.kill()
+                    proc.stop()
         self.proc = None
         self.feed = None
 
     async def disconnect(self) -> None:
         self.stop_current()
         await self.room.disconnect()
+        self.connected = False

@@ -17,6 +17,7 @@ the same module object.
 import asyncio
 import io
 import os
+import subprocess
 import sys
 import types
 from typing import ClassVar
@@ -106,11 +107,18 @@ for _name in (
         setattr(_existing_rtc, _name, getattr(_rtc, _name))
 sys.modules["livekit"].rtc = _existing_rtc
 
+import pytest
+
+from rootbot.errors import APIError, NetworkError, ProtocolError, RateLimitError
+from rootbot.music import Lavalink
+from rootbot.voice import Player
 from rootbot.voiceio import (
     AudioSource,
     ChunkedStreamSource,
     OwnedProcess,
     PlaybackState,
+    TrackProvider,
+    VoicePlayer,
     VoiceSession,
     live_processes,
     spawn_process,
@@ -212,3 +220,187 @@ def test_owned_process_repr_and_defaults():
         assert isinstance(owned, OwnedProcess)
     finally:
         owned.stop()
+
+
+# --- T5.1/T5.2: Player adapts, processes owned -----------------------
+
+
+def test_player_satisfies_protocols_and_connect_state():
+    async def scenario():
+        player = Player("wss://fake.invalid", "jwt")
+        assert isinstance(player, VoiceSession)
+        assert isinstance(player, VoicePlayer)
+        assert player.connected is False
+        await player.connect()
+        assert player.connected is True
+        assert player.room.connected_to == ("wss://fake.invalid", "jwt")
+        assert len(player.room.local_participant.published) == 1
+        await player.disconnect()
+        assert player.connected is False
+
+    asyncio.run(scenario())
+
+
+def test_player_play_process_streams_frames_and_reaps():
+    async def scenario():
+        player = Player("wss://fake.invalid", "jwt")
+        await player.connect()
+        producer = spawn_process(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.stdout.buffer.write(bytes(4000)); "
+                "sys.stdout.buffer.flush()",
+            ],
+            name="producer",
+            stdout=subprocess.PIPE,
+        )
+        await player.play_process(producer)
+        frames = player.source.frames
+        assert len(frames) == 3
+        assert all(len(f.data) == 1920 for f in frames)
+        # The conversion process was reaped when playback ended.
+        assert producer not in live_processes()
+        assert producer.returncode == 0
+        assert player.last_elapsed >= 0
+        await player.disconnect()
+
+    asyncio.run(scenario())
+
+
+def test_player_stop_current_stops_and_reaps_both_processes():
+    player = Player("wss://fake.invalid", "jwt")
+    proc = spawn_process(SLEEP_CHILD, name="ffmpeg-ish")
+    feed = spawn_process(SLEEP_CHILD, name="feed-ish")
+    player.proc = proc
+    player.feed = feed
+    pids = (proc.pid, feed.pid)
+    player.stop_current()
+    assert player.proc is None
+    assert player.feed is None
+    assert proc.returncode is not None
+    assert feed.returncode is not None
+    assert proc not in live_processes()
+    assert feed not in live_processes()
+    assert not _pid_alive(pids[0])
+    assert not _pid_alive(pids[1])
+
+
+def test_player_to_pcm_spawns_owned_ffmpeg():
+    player = Player("wss://fake.invalid", "jwt")
+    producer = spawn_process(
+        EXIT_CHILD, name="producer", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+    )
+    owned = player.to_pcm(producer.stdout)
+    try:
+        assert isinstance(owned, OwnedProcess)
+        assert owned.name == "ffmpeg"
+        assert owned in live_processes() or owned.returncode is not None
+    finally:
+        owned.stop()
+        producer.stop()
+    assert owned not in live_processes()
+
+
+# --- T5.1/T5.5: Lavalink is a TrackProvider, failures classified -----
+
+
+def _lavalink():
+    return Lavalink(base_url="http://127.0.0.1:2333", password="pw")
+
+
+class _FakeResponse:
+    def __init__(self, body):
+        self._body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return None
+
+    def read(self):
+        return self._body
+
+
+def test_lavalink_satisfies_track_provider():
+    assert isinstance(_lavalink(), TrackProvider)
+
+
+def test_lavalink_unreachable_is_network_error(monkeypatch):
+    import urllib.error
+    import urllib.request
+
+    def boom(req, timeout=None):
+        raise urllib.error.URLError("connection refused")
+
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
+    with pytest.raises(NetworkError):
+        _lavalink().resolve("anything")
+
+
+def test_lavalink_rate_limit_and_http_errors(monkeypatch):
+    import urllib.error
+    import urllib.request
+
+    def limited(req, timeout=None):
+        raise urllib.error.HTTPError(req.full_url, 429, "slow down", {}, None)
+
+    monkeypatch.setattr(urllib.request, "urlopen", limited)
+    with pytest.raises(RateLimitError):
+        _lavalink().resolve("anything")
+
+    def broken(req, timeout=None):
+        raise urllib.error.HTTPError(req.full_url, 500, "boom", {}, None)
+
+    monkeypatch.setattr(urllib.request, "urlopen", broken)
+    with pytest.raises(APIError) as excinfo:
+        _lavalink().resolve("anything")
+    assert excinfo.value.status == 500
+
+
+def test_lavalink_unreadable_body_is_protocol_error(monkeypatch):
+    import urllib.request
+
+    monkeypatch.setattr(
+        urllib.request, "urlopen", lambda req, timeout=None: _FakeResponse(b"nope")
+    )
+    with pytest.raises(ProtocolError):
+        _lavalink().resolve("anything")
+
+
+def test_lavalink_resolve_success_path_unchanged(monkeypatch):
+    import json as json_module
+    import urllib.request
+
+    body = json_module.dumps(
+        {
+            "loadType": "track",
+            "data": {
+                "info": {
+                    "uri": "https://www.youtube.com/watch?v=abc1234",
+                    "title": "Song",
+                    "length": 123000,
+                    "author": "Singer",
+                }
+            },
+        }
+    ).encode()
+    monkeypatch.setattr(
+        urllib.request, "urlopen", lambda req, timeout=None: _FakeResponse(body)
+    )
+    kind, tracks = _lavalink().resolve("https://www.youtube.com/watch?v=abc1234")
+    assert kind == "track"
+    assert len(tracks) == 1
+    assert tracks[0].title == "Song"
+    assert tracks[0].duration == 123000
+
+
+def test_lavalink_open_stream_is_owned():
+    owned = _lavalink().open_stream("abc1234")
+    try:
+        assert isinstance(owned, OwnedProcess)
+        assert owned.name == "curl"
+    finally:
+        owned.stop()
+    assert owned not in live_processes()

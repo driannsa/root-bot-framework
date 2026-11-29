@@ -2,11 +2,14 @@ import json
 import os
 import re
 import subprocess
+import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any
 
+from rootbot.errors import APIError, NetworkError, ProtocolError, RateLimitError
 from rootbot.models import Track
+from rootbot.voiceio import OwnedProcess, spawn_process
 
 __all__ = ["Lavalink", "clean_query", "info_track", "youtube_id"]
 
@@ -96,8 +99,31 @@ class Lavalink:
             + urllib.parse.quote(identifier, safe="")
         )
         req = urllib.request.Request(url, headers={"Authorization": self.password()})
-        with urllib.request.urlopen(req, timeout=self.timeout) as r:
-            data = json.load(r)
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                data = json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                raise RateLimitError(
+                    "Lavalink rate limit (HTTP 429)",
+                    status=429,
+                    service="lavalink",
+                    method="loadtracks",
+                ) from e
+            raise APIError(
+                f"Lavalink request failed (HTTP {e.code})",
+                status=e.code,
+                service="lavalink",
+                method="loadtracks",
+            ) from e
+        except urllib.error.URLError as e:
+            raise NetworkError(
+                f"Lavalink unreachable at {self.base_url}: {e.reason}",
+                service="lavalink",
+                method="loadtracks",
+            ) from e
+        except ValueError as e:
+            raise ProtocolError(f"Lavalink returned an unreadable response: {e}") from e
         return data if isinstance(data, dict) else {}
 
     def resolve(self, query: str) -> tuple[str | None, list[Track]]:
@@ -130,8 +156,8 @@ class Lavalink:
         _kind, tracks = self.resolve(query)
         return tracks[0] if tracks else None
 
-    def open_stream(self, video_id: str) -> subprocess.Popen[bytes]:
-        return subprocess.Popen(
+    def open_stream(self, video_id: str) -> OwnedProcess:
+        return spawn_process(
             [
                 "curl",
                 "-s",
@@ -139,6 +165,7 @@ class Lavalink:
                 "Authorization: " + self.password(),
                 self.base_url + "/youtube/stream/" + video_id,
             ],
+            name="curl",
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         )
