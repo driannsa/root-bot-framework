@@ -14,7 +14,6 @@ from rootbot.core.client import RetryPolicy, RootApi
 from rootbot.core.models import Message
 from rootbot.errors import TokenMissingError, VoicePlaybackError
 from rootbot.music import Lavalink, clean_query, youtube_id
-from rootbot.plugins import VoiceConnection
 from rootbot.voice.player import Player as _BasePlayer
 from rootbot.voice.session import (
     FinishReason,
@@ -313,7 +312,10 @@ class MusicPlugin:
     discovery surface; follow-me needs a community's voice
     channels) and the dashboard IO (the pinned dashboard keeps
     the Bot-internal watcher path until ``ctx.pin`` is approved;
-    see the guide and ADR-009).
+    see the guide and ADR-009). A third constructor argument,
+    ``voice_backend``, is not an exception but the test
+    injection point (a provisional rootbot.testing
+    FakeVoiceBackend); production composition never passes one.
 
     Teardown follows the owner's reload decision (2026-11-29):
     stop playback, leave voice, and leave no tasks behind. The
@@ -327,10 +329,15 @@ class MusicPlugin:
     requires_framework = ">=0.2,<0.3"
     dependencies = ()
 
-    def __init__(self, cfg, *, directory, dashboard):
+    def __init__(self, cfg, *, directory, dashboard, voice_backend=None):
         self.cfg = cfg
         self._directory = directory
         self._dashboard = dashboard
+        # Public test injection point: a rootbot.testing
+        # FakeVoiceBackend (provisional) whose connections
+        # preset_voice() installs. Production composition never
+        # passes one; joins then go through ctx.voice as usual.
+        self.voice_backend = voice_backend
         self._ctx = None
         self.queue = []
         self._conn = None
@@ -376,28 +383,43 @@ class MusicPlugin:
     def player(self):
         """The current connection's player, or None.
 
-        A diagnostic seam for this example's own test suites: the
-        framework facade deliberately exposes no player object,
-        and the plugin's engine never uses this property; it
-        reads the connection's plain values (state, position,
-        dropped, connected) instead.
+        Read by the dashboard paths (``playback_state`` and
+        ``_elapsed``) for the two values the facade's
+        plain-values surface does not expose: the player's
+        paused flag while a track is loaded, and its
+        played-seconds once the track's run has ended. There is
+        deliberately NO setter: connections are created by
+        ``ctx.voice`` or, in this example's tests, by the
+        injected voice backend (see :meth:`preset_voice`). The
+        boundary test names this read as an explicit exception.
         """
         return self._conn._player if self._conn is not None else None
 
-    @player.setter
-    def player(self, value):
-        # Test seam (as above): installing a player directly
-        # wraps it in a connection, so the engine sees exactly
-        # the state it would have had after a join.
-        if value is None:
-            self._conn = None
-            return
-        self._conn = VoiceConnection(
-            self._ctx._bot,
+    def preset_voice(self, player=None):
+        """Install the injected voice backend's connection (tests only).
+
+        The framework-supported test seam: with a voice backend
+        injected through the constructor, this wraps the
+        backend's scripted player in a real framework connection,
+        exactly the state a join would have produced, so the
+        example's suites can drive the engine without a live
+        session. ``player``, when given, is scripted into the
+        backend first. The engine itself never calls this;
+        production joins go through ``ctx.voice``. Raises
+        RuntimeError when no backend was injected.
+        """
+        if self.voice_backend is None:
+            raise RuntimeError(
+                "preset_voice needs an injected voice backend: pass "
+                "voice_backend=... where the plugin is composed "
+                "(rootbot.testing.FakeVoiceBackend)"
+            )
+        if player is not None:
+            self.voice_backend.script(player)
+        self._conn = self.voice_backend.connect(
             self.name,
             self.voice_community or self.cfg.get("community_id"),
             self.voice_container or self.cfg.get("container_id"),
-            value,
         )
 
     async def setup(self, ctx):
@@ -1361,15 +1383,21 @@ class ServeBot:
     NOT a Bot subclass (Std section 4): the Bot is composed, the
     music features live in MusicPlugin, and this class only wires
     the two together. Attribute access forwards: music state and
-    behaviour (queue, player, the cmd_* engine, the dashboard) to
+    behaviour (queue, the cmd_* engine, the dashboard) to
     the plugin, everything else (watcher, communities, api,
     commands, plugin management, discovery) to the Bot, so the
     serve entrypoint and this example's test suites drive the
     composition through one object, exactly as they drove the
     subclass before.
+
+    ``voice_backend`` is the test injection point: a
+    rootbot.testing FakeVoiceBackend (provisional) is bound to
+    the composed Bot and handed to the plugin, whose
+    preset_voice() hook then installs its connections. The serve
+    entrypoint never passes one.
     """
 
-    def __init__(self, api, cfg):
+    def __init__(self, api, cfg, *, voice_backend=None):
         bot = Bot(
             api=api,
             config=BotConfig(
@@ -1380,8 +1408,13 @@ class ServeBot:
             ),
         )
         bot.voice_player_factory = _serve_player_factory
+        if voice_backend is not None:
+            voice_backend.bind(bot)
         plugin = MusicPlugin(
-            cfg, directory=_BotDirectory(bot), dashboard=_DashboardIO(bot)
+            cfg,
+            directory=_BotDirectory(bot),
+            dashboard=_DashboardIO(bot),
+            voice_backend=voice_backend,
         )
         self.__dict__["_bot"] = bot
         self.__dict__["_plugin"] = plugin
