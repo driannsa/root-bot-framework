@@ -9,7 +9,9 @@ Everything runs on fakes; no network, no live Root, no LiveKit.
 """
 
 import asyncio
+import ipaddress
 import os
+import socket
 import sys
 import types
 
@@ -27,10 +29,12 @@ from rootbot.errors import (
     VoiceBusyError,
     VoiceJoinError,
     VoicePlaybackError,
+    VoiceUrlRejectedError,
 )
 from rootbot.settings import CommunitySettings
 from rootbot.testing import FakeClock, FakePlayer, FakeRootApi, fake_voice_member
-from rootbot.voice import url_to_pcm_args
+from rootbot.urlfetch import FetchPipe, FetchPolicy, UrlFetch
+from rootbot.voice import pipe_to_pcm_args
 from rootbot.voiceio import FinishReason, PlaybackState, VoiceEvent
 
 CA = "aaaaaaaa-1111-4111-8111-111111111111"
@@ -395,10 +399,35 @@ def test_play_url_scheme_validation():
         plugin = await _loaded(bot)
         conn = await plugin.ctx.voice.join(CA, VA)
         for bad in ("file:///etc/passwd", "ftp://x/y", "data:audio/mp3;base64,AA"):
-            with pytest.raises(ValueError, match="http or https"):
+            with pytest.raises(VoiceUrlRejectedError, match="http or https"):
                 await conn.play_url(bad)
         with pytest.raises(ValueError, match="negative"):
             await conn.play_url(URL, seek=-5)
+
+    asyncio.run(scenario())
+
+
+def test_play_url_rejects_unsafe_urls_before_the_player():
+    # The SSRF gate (pre-release 1): every URL determinable
+    # without DNS is refused by play_url itself, and the player
+    # is never asked to open anything.
+    async def scenario():
+        bot = _bot()
+        created = _install_players(bot, [FakePlayer])
+        plugin = await _loaded(bot)
+        conn = await plugin.ctx.voice.join(CA, VA)
+        for bad in (
+            "http://127.0.0.1/x.mp3",
+            "http://0x7f000001/x.mp3",
+            "http://[::1]/x.mp3",
+            "http://169.254.169.254/latest/meta-data",
+            "http://user@example.com/x.mp3",
+            "http://example.com:8080/x.mp3",
+            "https://example.com/live.m3u8",
+        ):
+            with pytest.raises(VoiceUrlRejectedError):
+                await conn.play_url(bad)
+        assert created[0].streamed == []
 
     asyncio.run(scenario())
 
@@ -418,10 +447,15 @@ def test_members_via_facade_and_connection():
 
 
 def test_ffmpeg_protocol_whitelist():
-    args = url_to_pcm_args("https://example.com/x.mp3", seek=12)
+    # ffmpeg is never handed a URL any more: the only input it
+    # may open is the pipe the framework feeds it.
+    args = pipe_to_pcm_args(seek=12)
     index = args.index("-protocol_whitelist")
-    assert args[index + 1] == "file,http,https,tcp,tls,crypto"
-    assert args[args.index("-i") + 1] == "https://example.com/x.mp3"
+    assert args[index + 1] == "pipe"
+    assert args[args.index("-i") + 1] == "pipe:0"
+    assert not any("example.com" in arg for arg in args)
+    probe = args.index("-probesize")
+    assert int(args[probe + 1]) == 1048576
 
 
 # --- Drop / reconnect -------------------------------------------------------
@@ -612,5 +646,203 @@ def test_edit_coalesces_to_latest_text():
         assert results == [True, True, True]
         # One API edit, carrying the latest text.
         assert watcher.edited == [(TA, mid, "three")]
+
+    asyncio.run(scenario())
+
+
+# --- Fetched playback (pre-release 1: fetch-and-pipe) ---------------------
+
+FETCH_HOST = "media.example"
+FETCH_URL = f"http://{FETCH_HOST}/song.mp3"
+FETCH_PUBLIC = ipaddress.ip_address("93.184.216.34")
+
+
+class _FetchTransport:
+    """Socketpair connector + scripted server, as in test_urlfetch."""
+
+    def __init__(self):
+        self.calls = []
+        self.server_reader = None
+        self.server_writer = None
+        self._queue = None
+
+    async def connector(
+        self,
+        address,
+        port,
+        *,
+        tls,
+        server_hostname,
+        timeout,  # noqa: ASYNC109
+    ):
+        self.calls.append((str(address), port, tls, server_hostname))
+        client_sock, server_sock = socket.socketpair()
+        client_sock.setblocking(False)
+        server_sock.setblocking(False)
+        client = await asyncio.open_connection(sock=client_sock, limit=1 << 20)
+        server = await asyncio.open_connection(sock=server_sock, limit=1 << 20)
+        if self._queue is None:
+            self._queue = asyncio.Queue()
+        self._queue.put_nowait(server)
+        return client
+
+    async def read_request(self):
+        if self._queue is None:
+            self._queue = asyncio.Queue()
+        self.server_reader, self.server_writer = await self._queue.get()
+        return await self.server_reader.readuntil(b"\r\n\r\n")
+
+    def respond(self, data):
+        self.server_writer.write(data)
+
+    def close_server(self):
+        if self.server_writer is not None:
+            self.server_writer.close()
+
+
+async def _fetch_resolver(host):
+    assert host == FETCH_HOST
+    return [FETCH_PUBLIC]
+
+
+class FetchingPlayer(FakePlayer):
+    """A player whose URL path is the real fetcher + FetchPipe.
+
+    The "process" handed to play_process is the pipe's read end;
+    play_process drains it, so playback lasts exactly as long as
+    the fetch, like ffmpeg draining a real pipe.
+    """
+
+    def __init__(self, transport):
+        super().__init__()
+        self.transport = transport
+        self.fetched = None
+        self.pipes = []
+
+    async def open_url_stream(self, url, seek=0, policy=None):
+        fetch = UrlFetch(
+            url,
+            policy if policy is not None else FetchPolicy(),
+            resolver=_fetch_resolver,
+            connector=self.transport.connector,
+        )
+        pipe = FetchPipe(fetch)
+        self.pipes.append(pipe)
+        return pipe.start(), pipe
+
+    async def play_process(self, proc):
+        self.proc = proc
+        self.played.append(proc)
+        loop = asyncio.get_running_loop()
+        self.fetched = await loop.run_in_executor(None, proc.read)
+        proc.close()
+        self.last_elapsed = 70.0
+
+
+def _fetch_bot(transport):
+    bot = _bot()
+    created = _install_players(bot, [lambda: FetchingPlayer(transport)])
+    return bot, created
+
+
+def test_fetched_url_plays_to_natural_end():
+    async def scenario():
+        transport = _FetchTransport()
+        bot, created = _fetch_bot(transport)
+        plugin = await _loaded(bot)
+        conn = await plugin.ctx.voice.join(CA, VA)
+
+        async def serve():
+            await transport.read_request()
+            transport.respond(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\nhello world"
+            )
+            transport.close_server()
+
+        server = asyncio.ensure_future(serve())
+        await conn.play_url(FETCH_URL)
+        assert await conn.wait_finished() is FinishReason.ENDED
+        await server
+        player = created[0]
+        assert player.fetched == b"hello world"
+        assert player.pipes[0].task.done()
+
+    asyncio.run(scenario())
+
+
+def test_fetch_dying_mid_stream_is_failed_not_ended():
+    async def scenario():
+        transport = _FetchTransport()
+        bot, created = _fetch_bot(transport)
+        plugin = await _loaded(bot)
+        conn = await plugin.ctx.voice.join(CA, VA)
+
+        async def serve():
+            await transport.read_request()
+            transport.respond(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n0123456789"
+            )
+            transport.close_server()
+
+        server = asyncio.ensure_future(serve())
+        await conn.play_url(FETCH_URL)
+        # The body was truncated: ffmpeg's EOF must not read as a
+        # natural ending.
+        assert await conn.wait_finished() is FinishReason.FAILED
+        await server
+
+    asyncio.run(scenario())
+
+
+def test_fetch_redirect_to_private_fails_the_track():
+    async def scenario():
+        transport = _FetchTransport()
+        bot, created = _fetch_bot(transport)
+        plugin = await _loaded(bot)
+        conn = await plugin.ctx.voice.join(CA, VA)
+
+        async def serve():
+            await transport.read_request()
+            transport.respond(
+                b"HTTP/1.1 302 Found\r\n"
+                b"Location: http://127.0.0.1/evil.mp3\r\n"
+                b"Content-Length: 0\r\n\r\n"
+            )
+
+        server = asyncio.ensure_future(serve())
+        await conn.play_url(FETCH_URL)
+        assert await conn.wait_finished() is FinishReason.FAILED
+        await server
+        # The private hop was validated and refused pre-connect.
+        assert len(transport.calls) == 1
+
+    asyncio.run(scenario())
+
+
+def test_stop_closes_the_fetch():
+    async def scenario():
+        transport = _FetchTransport()
+        bot, created = _fetch_bot(transport)
+        plugin = await _loaded(bot)
+        conn = await plugin.ctx.voice.join(CA, VA)
+
+        async def serve():
+            await transport.read_request()
+            transport.respond(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\npartial"
+            )
+            # Then silence: the fetch sits in a read.
+
+        server = asyncio.ensure_future(serve())
+        await conn.play_url(FETCH_URL)
+        await server
+        conn.stop()
+        assert await conn.wait_finished() is FinishReason.STOPPED
+        player = created[0]
+        assert player.pipes[0].task.done()
+        # The server observed the fetch socket close.
+        rest = await asyncio.wait_for(transport.server_reader.read(), 5)
+        assert rest == b""
+        await conn.leave()
 
     asyncio.run(scenario())

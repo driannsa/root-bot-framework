@@ -6,6 +6,7 @@ import os
 import random
 import sys
 import time
+from urllib.parse import urlparse
 
 from rootbot.bot import Bot
 from rootbot.client import RetryPolicy, RootApi
@@ -56,6 +57,17 @@ class ServePlayer(_BasePlayer):
     def stream_url(self, url, seek=0):
         return open_stream(self, url, seek=seek)
 
+    async def open_url_stream(self, url, seek=0, policy=None):
+        """Provider locators never go through the framework fetcher.
+
+        A track URL here is a locator (a YouTube page), not media
+        bytes: ``open_stream`` resolves it fresh (the Lavalink
+        stream endpoint or a yt-dlp subprocess, piped to ffmpeg).
+        The facade's URL validation has already run on the
+        locator; the fetch slot of the returned pair is None.
+        """
+        return self.stream_url(url, seek=seek), None
+
 
 # The player class the serve voice factory builds, and the class
 # main()'s smoke paths use. The example's test suites replace this
@@ -104,6 +116,26 @@ HELP_TEXT = (
     "!remove <n>, !clear, !ping, !help"
 )
 PROVIDER_DOWN_REPLY = "Could not reach the music service. Try again in a bit."
+DIRECT_URL_REPLY = (
+    "Direct URLs are not enabled here. Give me a YouTube link or a search."
+)
+# The provider hosts a user may paste links for (Std section 4):
+# YouTube proper and its subdomains, and the short host. Any other
+# user-typed URL is a "direct" URL, refused unless the operator
+# enabled allow_direct_urls in the serve config: an arbitrary URL
+# must never reach a resolver (yt-dlp / Lavalink) just because a
+# user pasted it.
+PROVIDER_HOSTS = ("youtube.com", "youtu.be")
+
+
+def is_provider_url(url):
+    """True when ``url`` is on a provider host (see PROVIDER_HOSTS)."""
+    host = (urlparse(url).hostname or "").lower()
+    return any(
+        host == domain or host.endswith("." + domain) for domain in PROVIDER_HOSTS
+    )
+
+
 PLAY_CANCELLED_REPLY = (
     "Play cancelled: the queue was stopped or cleared while that was loading."
 )
@@ -327,6 +359,18 @@ class MusicPlugin:
         self._queue_lock = None
         self._queue_lock_loop = None
         self._queue_generation = 0
+
+    @property
+    def allow_direct_urls(self):
+        """Whether users may paste non-provider URLs (default off).
+
+        Read from the serve config key ``allow_direct_urls``. A
+        direct URL, when enabled, goes to the resolver and then
+        through play_url's framework validation like any stream
+        URL; while disabled it is refused in cmd_play before any
+        resolver sees it.
+        """
+        return bool(self.cfg.get("allow_direct_urls", False))
 
     @property
     def player(self):
@@ -1068,6 +1112,14 @@ class MusicPlugin:
         # playback the user just killed.
         generation = self._queue_generation
         if youtube_id(arg) or arg.startswith("http"):
+            if (
+                arg.startswith("http")
+                and not is_provider_url(arg)
+                and not self.allow_direct_urls
+            ):
+                # Refused before any resolver sees it (Std §4).
+                await self.say(cid, DIRECT_URL_REPLY)
+                return
             try:
                 kind, tracks = await run_blocking(lavalink_resolve, arg)
             except Exception as e:
@@ -1404,7 +1456,9 @@ async def main():
         return
     backend, url, jwt = api.session_create(cfg["community_id"], cfg["container_id"])
     print("backend:", backend)
-    print("livekit url:", url)
+    # Host only, never a full URL (Std section 4): URLs in this
+    # path can carry signed query strings.
+    print("livekit host:", urlparse(url).hostname)
     player = Player(url, jwt)
     await player.connect()
     print("joined room as:", player.room.local_participant.identity)

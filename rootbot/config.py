@@ -104,6 +104,22 @@ class BotConfig:
     # bounded by it: a track is as long as it is. Real time, like
     # the other plugin timeouts.
     plugin_voice_timeout: float = 15.0
+    # SSRF policy for plugin voice URLs (Std §4): play_url never
+    # hands a URL to ffmpeg; the framework fetches it through the
+    # validating fetcher (rootbot.urlfetch) and pipes the bytes.
+    # allow_private_hosts lists hostnames exempt from the
+    # public-address rule (their addresses are still resolved and
+    # pinned, never re-resolved); empty means no exemptions.
+    # voice_url_ports lists the ports a playback URL may use.
+    # voice_url_max_bytes caps a fetched body; a stream with no
+    # declared length is bounded by the idle timeout and the
+    # playback lifecycle instead. The two timeouts bound the
+    # connect and the gap between reads, never a whole track.
+    allow_private_hosts: list[str] = field(default_factory=list)
+    voice_url_ports: list[int] = field(default_factory=lambda: [80, 443])
+    voice_url_max_bytes: int = 512 * 1024 * 1024
+    voice_url_connect_timeout: float = 10.0
+    voice_url_idle_timeout: float = 15.0
     payload_dir: str | None = None
     owner_id: str | None = None
     auto_help: bool = True
@@ -163,6 +179,42 @@ class BotConfig:
             raise ConfigError("poll_seconds must be positive")
         if self.plugin_voice_timeout <= 0:
             raise ConfigError("plugin_voice_timeout must be positive")
+        if not isinstance(self.allow_private_hosts, list) or not all(
+            isinstance(host, str) and host for host in self.allow_private_hosts
+        ):
+            raise ConfigError(
+                "allow_private_hosts must be a list of hostnames, "
+                f"got {self.allow_private_hosts!r}"
+            )
+        if (
+            not isinstance(self.voice_url_ports, list)
+            or not self.voice_url_ports
+            or any(
+                isinstance(port, bool)
+                or not isinstance(port, int)
+                or not 1 <= port <= 65535
+                for port in self.voice_url_ports
+            )
+        ):
+            raise ConfigError(
+                "voice_url_ports must be a non-empty list of port "
+                f"numbers, got {self.voice_url_ports!r}"
+            )
+        if (
+            isinstance(self.voice_url_max_bytes, bool)
+            or not isinstance(self.voice_url_max_bytes, int)
+            or self.voice_url_max_bytes < 1
+        ):
+            raise ConfigError(
+                "voice_url_max_bytes must be a positive integer, "
+                f"got {self.voice_url_max_bytes!r}"
+            )
+        for key in ("voice_url_connect_timeout", "voice_url_idle_timeout"):
+            value = getattr(self, key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ConfigError(f"{key} must be a number, got {_type_name(value)}")
+            if value <= 0:
+                raise ConfigError(f"{key} must be positive")
         if self.plugin_setup_timeout <= 0:
             raise ConfigError("plugin_setup_timeout must be positive")
         if self.plugin_teardown_timeout <= 0:
@@ -316,6 +368,11 @@ def load_config(env_file: str | None = None, json_file: str | None = None) -> Bo
         "plugin_teardown_timeout",
         "plugin_task_cancel_timeout",
         "plugin_voice_timeout",
+        "allow_private_hosts",
+        "voice_url_ports",
+        "voice_url_max_bytes",
+        "voice_url_connect_timeout",
+        "voice_url_idle_timeout",
         "payload_dir",
         "owner_id",
         "auto_help",

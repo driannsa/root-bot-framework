@@ -245,6 +245,17 @@ class FakePlayer:
         self.streamed.append((url, seek))
         return url
 
+    async def open_url_stream(
+        self, url: str, seek: float = 0, policy: Any = None
+    ) -> Any:
+        """The fake fetches nothing: the URL is its own stream.
+
+        Delegates to :meth:`stream_url`, so subclasses that script
+        it (an expired URL raising, say) keep working unchanged;
+        the fetch slot of the returned pair is None.
+        """
+        return self.stream_url(url, seek=seek), None
+
     def stream_feed(self, feed_proc: Any, seek: float = 0) -> Any:
         self.feed = feed_proc
         return feed_proc

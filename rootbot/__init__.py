@@ -24,6 +24,7 @@ from rootbot.errors import (
     VoiceBusyError,
     VoiceJoinError,
     VoicePlaybackError,
+    VoiceUrlRejectedError,
     WaitTimeoutError,
 )
 from rootbot.models import (
@@ -98,6 +99,7 @@ __all__ = [
     "VoiceJoinError",
     "VoiceMember",
     "VoicePlaybackError",
+    "VoiceUrlRejectedError",
     "WaitTimeoutError",
     "load_config",
     "load_token",
