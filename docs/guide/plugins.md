@@ -1,0 +1,165 @@
+---
+title: "Plugins: RootBot Framework plugin guide"
+description: "How to write, load, reload and disable RootBot plugins: the Plugin contract, the PluginContext facade, PLUGIN_API_VERSION, reload rules and limits, timeouts, and the trust model."
+---
+
+# Plugins
+
+A plugin is a self-contained bundle of commands, event handlers and
+middleware that a bot loads without being edited. The music bot is
+itself a plugin. Plugins are **trusted operator code**: they run
+unsandboxed in the bot's process, with the bot's permissions. Only
+load plugins you have read. The framework never downloads a plugin
+or executes remote code; a plugin exists because the operator put
+it in config.
+
+## Writing a plugin
+
+A plugin is an object with five attributes and two async methods:
+
+```python
+from rootbot import PLUGIN_API_VERSION
+
+
+class DicePlugin:
+    name = "dice"                    # a slug: lowercase, digits, - and _
+    version = "1.0.0"                # the plugin's own version
+    api_version = PLUGIN_API_VERSION # required, must match the framework
+    requires_framework = ">=0.2,<0.3"  # required, a PEP 440 specifier
+    dependencies = ()                # names of plugins that load first
+
+    async def setup(self, ctx):
+        @ctx.command("roll")
+        async def roll(c):
+            await c.reply("4")
+
+    async def teardown(self, ctx):
+        pass
+```
+
+`setup` and `teardown` are async-only and receive a
+**PluginContext**, not the Bot. A sync `setup`, a missing
+`api_version`, an empty `requires_framework`, or a name that is not
+a slug all fail the load with a typed error, before anything is
+registered.
+
+### The PluginContext
+
+The context is a narrow facade over the bot's public API. Through
+it a plugin can:
+
+- register commands, event handlers, before/after dispatch hooks
+  and middleware (`ctx.command`, `ctx.event`, `ctx.on`,
+  `ctx.before_dispatch`, `ctx.after_dispatch`, `ctx.use`), with the
+  same signatures as the Bot's own registration methods;
+- send messages (`await ctx.send(container_id, text)`), through the
+  bot's normal send path;
+- read per-community settings (`ctx.settings(community_id)`);
+- keep private state in `ctx.storage`, an in-memory key-value
+  namespace that belongs to this plugin alone and is dropped when
+  the plugin unloads;
+- read the bot's clock (`ctx.clock`) and log through `ctx.logger`;
+- start tracked background work with `ctx.spawn(coro)`.
+
+The context deliberately has no Bot, no Root adapter or client, no
+access to other plugins, and no load, unload or shutdown controls.
+
+Everything registered or spawned through the context is attributed
+to the plugin. On unload, the framework removes exactly those
+registrations and cancels exactly those tasks, including work a
+handler started later through a context it kept from setup.
+
+### Rules the loader enforces
+
+- **Collisions fail the load.** If a plugin registers a command
+  name or alias that the bot or another plugin already owns, setup
+  fails with `PluginConflictError` naming the command and both
+  plugins, and the plugin is rolled back, never half-registered.
+  The owner command names `status`, `shutdown` and `reload` are
+  reserved outright. `help` is the one exception: the framework's
+  own help defers to a plugin-provided one, as the music bot uses.
+- **Dependencies load first and leave last.** A plugin whose
+  dependencies are not loaded fails with `PluginDependencyError`.
+  Unloading or reloading a plugin that loaded plugins depend on is
+  refused with the same error, listing the dependents; unload them
+  first.
+- **Timeouts bound the lifecycle.** Setup must finish within
+  `BotConfig.plugin_setup_timeout` (default 30 s) and teardown
+  within `BotConfig.plugin_teardown_timeout` (default 10 s), or the
+  operation fails with `PluginTimeoutError`. A timed-out teardown
+  does not wedge the unload: registrations are still removed, tasks
+  still cancelled, and the bot keeps running.
+- **Failures stay visible.** A plugin that fails validation or
+  setup ends in `bot.plugins_info()` with state `failed` and the
+  error message, and registered nothing.
+
+## Loading plugins
+
+Module-based loading happens only through config. An entry in
+`BotConfig.plugins` is a dotted module path whose module defines
+`PLUGIN` (an instance) or `Plugin` (a class built with no
+arguments):
+
+```python
+BotConfig(plugins=["myplugins.dice", "myplugins.modtools"])
+```
+
+Plugins can also be handed to `await bot.load_plugin(plugin)` as
+objects, and batches to `await bot.load_plugins([...])`, which
+loads them in dependency order. A plugin that fails during startup
+loading is logged and marked failed; the bot still starts.
+
+## Reload
+
+The owner command `reload <plugin>` (and `bot.reload_plugin(name)`)
+reloads a plugin at runtime, under strict rules:
+
+- **Names resolve only against the configured list.** The name is
+  never treated as a path or imported. `reload ../x`, `reload os`
+  and `reload some.dotted.path` are refused, and so is any name
+  that did not come from `BotConfig.plugins`.
+- **Object-loaded plugins cannot be reloaded.** There is no module
+  to re-import. Unload the object and load the new one instead.
+- **Reload is a fresh import of the plugin's own package tree.**
+  Before importing, the framework purges `sys.modules` entries
+  under the plugin's module prefix: the module itself and its
+  submodules are re-executed from disk. Modules outside that prefix
+  are not reloaded. Shared libraries and framework modules keep
+  their state, and any code that imported names from the plugin
+  earlier keeps the objects it already has.
+- **A failed reload leaves the plugin unloaded.** If teardown times
+  out or raises, the re-import fails, or the new setup fails, the
+  old registrations stay removed, no new ones remain, the plugin
+  shows as `failed` with the error, and the owner command replies
+  with that error. The bot and every other plugin keep running, and
+  a later `reload` retries.
+- **Reloading the music plugin stops it first.** A plugin's
+  teardown runs before anything is re-imported, and the music
+  plugin's teardown stops playback, leaves voice and clears its
+  current track: a reload never leaves music playing under a
+  half-removed plugin.
+
+## Per-community disable
+
+An operator can disable a plugin in one community through the
+community's settings (`disabled_plugins`). A disabled plugin's
+commands refuse with a "disabled in this community" reply, its
+event handlers and middleware are skipped for that community, and
+its commands are hidden from that community's help. Other
+communities are unaffected.
+
+## Versioning
+
+Two versions guard a plugin, on purpose:
+
+- `PLUGIN_API_VERSION` (currently 1) versions the contract itself:
+  the Protocol shape, the PluginContext surface and the attribution
+  semantics. A plugin declares `api_version`; a mismatch fails the
+  load with `PluginVersionError` naming both numbers. The number
+  bumps only when the contract changes in a way existing plugins
+  cannot absorb, such as a PluginContext member being removed or
+  the setup signature changing. Additive members and new error
+  types do not bump it.
+- `requires_framework` is a PEP 440 specifier over the framework's
+  release version, checked with the `packaging` library, the one
+  runtime dependency the framework carries.
