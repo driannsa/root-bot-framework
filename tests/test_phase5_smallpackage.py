@@ -517,8 +517,8 @@ class ManualPlayer(FakePlayer):
 
         Event-based: sleeps on the append signal, never polls. The
         timeout is a hang guard in real seconds — the work being
-        awaited crosses an executor thread (the track announce), so
-        its latency is wall-clock, not loop yields. On expiry the
+        awaited is wall-clock work (announces, executor sends), so
+        its latency is real time, not loop yields. On expiry the
         error names the wait and the player state, instead of
         surfacing as a bare ``assert False``.
         """
@@ -635,51 +635,45 @@ def test_skip_twice_scenario_repeats_cleanly():
         asyncio.run(_skip_twice_scenario())
 
 
-class GatedWatcher(StubWatcher):
-    """A watcher whose send for one chosen call blocks until the
-    test opens the gate. ServeBot.say runs the send on an executor
-    thread (run_blocking), so a threading.Event gate is the honest
-    way to hold it: it reproduces, deterministically, the
-    slow-announce condition behind the Blocker 1 flake."""
-
-    def __init__(self, gate_on_call):
-        super().__init__()
-        self.gate_on_call = gate_on_call
-        self.calls = 0
-        self.gate_entered = threading.Event()
-        self.gate = threading.Event()
-
-    def send(self, container_id, text):
-        self.calls += 1
-        if self.calls == self.gate_on_call:
-            self.gate_entered.set()
-            # Bounded: a broken test must fail, never hang the suite.
-            self.gate.wait(30)
-        self.sent.append((container_id, text))
-        return "sent-1"
-
-
 def test_skip_twice_with_slow_announce_advances_once():
     """Blocker 1 regression (deterministic): Song B's now-playing
-    announce is held on its executor thread. The playback loop must
-    wait inside that announce — B already current, not yet started —
-    and once the announce lands it must advance exactly once. This
-    is the production behaviour the old yield-counted wait could
-    not see within its budget."""
+    announce is held at the plugin's async say() boundary. The
+    playback loop must wait inside that announce — B already
+    current, not yet started — and once the announce lands it must
+    advance exactly once. This is the production behaviour the old
+    yield-counted wait could not observe within its budget.
+
+    The gate sits on MusicPlugin.say, an async boundary, and not
+    on the watcher: Bot.say calls watcher.send inline on the loop
+    thread, so a blocking watcher gate would freeze the whole loop
+    instead of holding one announce in flight (that is how this
+    test failed when it was first transplanted onto the plugin
+    architecture: the gate's 30 s block starved the very wait that
+    was supposed to observe it)."""
 
     async def scenario():
         bot = make_serve_bot()
         bot.schedule_idle_leave = lambda: None
         bot.api.presence[(CA, VA)] = [USER_A]
-        # Sends in order: 1 = Song A announce, 2-3 = the two skip
-        # replies, 4 = Song B announce. Gate the fourth.
-        watcher = GatedWatcher(gate_on_call=4)
-        bot.watcher = watcher
         player = ManualPlayer()
         player.connected = True
         bot.player = player
         bot.voice_container = VA
         bot.voice_community = CA
+        # Hold the first say() that announces Song B. The announce
+        # text is the track's np card, which carries its title.
+        plugin = bot.plugin
+        real_say = plugin.say
+        announce_entered = asyncio.Event()
+        announce_release = asyncio.Event()
+
+        async def gated_say(container_id, text):
+            if "Song B" in text and not announce_entered.is_set():
+                announce_entered.set()
+                await announce_release.wait()
+            return await real_say(container_id, text)
+
+        plugin.say = gated_say
         items = [
             bot.make_item(serve_track(vid, title), MSG)
             for vid, title in (("vA", "Song A"), ("vB", "Song B"), ("vC", "Song C"))
@@ -696,14 +690,13 @@ def test_skip_twice_with_slow_announce_advances_once():
                 f"expected both skips to reach the player: {_skip_state(bot, player)}"
             )
             player.blocks[0].set()
-            entered = await asyncio.wait_for(
-                asyncio.to_thread(watcher.gate_entered.wait, 10),
-                timeout=15,
-            )
-            assert entered, (
-                f"Song B's announce never reached the watcher: "
-                f"{_skip_state(bot, player)} watcher_calls={watcher.calls}"
-            )
+            try:
+                await asyncio.wait_for(announce_entered.wait(), timeout=10)
+            except TimeoutError:
+                raise AssertionError(
+                    "Song B's announce never reached the say gate: "
+                    f"{_skip_state(bot, player)}"
+                )
             # The announce is still in flight: the advance already
             # happened (B is current) but B cannot have started.
             assert bot.current is items[1], (
@@ -714,7 +707,7 @@ def test_skip_twice_with_slow_announce_advances_once():
                 f"expected Song B not started while its announce is held: "
                 f"{_skip_state(bot, player)}"
             )
-            watcher.gate.set()
+            announce_release.set()
             await player.wait_started(1)
             assert bot.current is items[1], (
                 f"expected Song B current after the announce lands: "
@@ -727,7 +720,7 @@ def test_skip_twice_with_slow_announce_advances_once():
                 f"expected no live processes: {_skip_state(bot, player)}"
             )
         finally:
-            watcher.gate.set()
+            announce_release.set()
             await _cancel_playback(bot)
 
     asyncio.run(scenario())
