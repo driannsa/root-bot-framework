@@ -1,3 +1,12 @@
+"""Entity and event models: frozen, slotted dataclasses.
+
+Handlers receive snapshots. An instance never changes after creation
+(``frozen=True``); when the world changes, the framework builds a new
+instance and delivers it with the next event. Code that needs fresher
+data re-fetches through the Bot (for example ``Bot.fetch_channel``)
+instead of mutating a model it was handed.
+"""
+
 from dataclasses import dataclass, field, fields
 from typing import Any, Self, cast
 

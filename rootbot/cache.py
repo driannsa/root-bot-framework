@@ -7,6 +7,22 @@ __all__ = ["EntityCache"]
 
 
 class EntityCache:
+    """Bounded LRU cache of entity snapshots, filled by the framework.
+
+    The cache is updated by discovery (communities and channels),
+    by dispatch (the author of every message, as a user and as a
+    member) and by explicit API fallback lookups such as
+    ``Bot.fetch_channel``; on a miss, lookups fall back to the API
+    where a fallback exists.
+
+    Snapshot rule: entities are frozen dataclasses, and handlers
+    receive the snapshot that was current when their event was
+    dispatched. A cached entity never changes under you; to see
+    changes, wait for the next event or re-fetch. There is no
+    invalidation feed from the server (Root has no push channel), so
+    a snapshot can be stale between polls by design.
+    """
+
     def __init__(self, maxsize: int = 1024):
         if maxsize < 1:
             raise ValueError("maxsize must be positive")

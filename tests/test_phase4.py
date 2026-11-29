@@ -381,3 +381,24 @@ def test_permission_middleware_allows_and_denies():
         assert ran == [OWNER]
 
     asyncio.run(scenario())
+
+
+# --- T4.3: cache is updated by dispatch, API fallback on a miss ---
+
+
+def test_dispatch_updates_cache_and_fetch_channel_falls_back():
+    async def scenario():
+        bot, _api = wired_bot()
+        assert bot.cache.get_user(USER2) is None
+        await bot.dispatch(msg("hello", user=USER2, mid="a", name="Zed"))
+        user = bot.cache.get_user(USER2)
+        assert user is not None and user.name == "Zed"
+        member = bot.cache.get_member(CA, USER2)
+        assert member is not None and member.name == "Zed"
+        # Cache miss -> API fallback fills the cache.
+        assert bot.cache.get_channel(TB) is None
+        channel = await bot.fetch_channel(CB, TB)
+        assert channel is not None and channel.id == TB
+        assert bot.cache.get_channel(TB) is not None
+
+    asyncio.run(scenario())
