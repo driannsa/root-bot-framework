@@ -206,13 +206,19 @@ class RootApi:
                 if e.code in (401, 403):
                     log.error(f"api: {message}: token rejected, not retrying")
                     self._record(
-                        service, method, payload, None,
+                        service,
+                        method,
+                        payload,
+                        None,
                         {"type": "HTTPError", "status": e.code},
                     )
                     raise AuthError(message) from e
                 if e.code == 404:
                     self._record(
-                        service, method, payload, None,
+                        service,
+                        method,
+                        payload,
+                        None,
                         {"type": "HTTPError", "status": e.code},
                     )
                     raise NotFoundError(
@@ -220,7 +226,10 @@ class RootApi:
                     ) from e
                 if e.code not in TRANSIENT_STATUS or attempt >= self.retry.max_attempts:
                     self._record(
-                        service, method, payload, None,
+                        service,
+                        method,
+                        payload,
+                        None,
                         {"type": "HTTPError", "status": e.code},
                     )
                     if e.code == 429:
@@ -235,9 +244,7 @@ class RootApi:
                 reason = f"HTTP {e.code}"
             except urllib.error.URLError as e:
                 if attempt >= self.retry.max_attempts:
-                    self._record(
-                        service, method, payload, None, {"type": "URLError"}
-                    )
+                    self._record(service, method, payload, None, {"type": "URLError"})
                     raise NetworkError(
                         f"{service}/{method} failed: {e.reason}",
                         service=service,
@@ -251,7 +258,10 @@ class RootApi:
                 # is a network failure, not a hang.
                 if attempt >= self.retry.max_attempts:
                     self._record(
-                        service, method, payload, None,
+                        service,
+                        method,
+                        payload,
+                        None,
                         {"type": type(e).__name__},
                     )
                     raise NetworkError(

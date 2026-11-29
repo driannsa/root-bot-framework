@@ -12,7 +12,7 @@ from rootbot.client import RootApi
 from rootbot.clock import Clock, as_clock
 from rootbot.config import BotConfig, SecretStr
 from rootbot.converters import parse_bool, parse_duration, parse_float, parse_int
-from rootbot.errors import ConfigError, ConversionError
+from rootbot.errors import AuthError, ConfigError, ConversionError
 from rootbot.logging import get_logger, register_secret
 from rootbot.middleware import Middleware
 from rootbot.models import Channel, Community, Member, Message, User
@@ -659,13 +659,12 @@ class Bot:
     def _install_signal_handlers(self) -> None:
         self._signal_loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
-            try:
+            # Unix-only API: on Windows (or outside the main thread)
+            # add_signal_handler is unavailable; run() still turns
+            # KeyboardInterrupt into a clean stop there, and SIGTERM
+            # has no fallback.
+            with contextlib.suppress(NotImplementedError, RuntimeError, ValueError):
                 self._signal_loop.add_signal_handler(sig, self.stop)
-            except (NotImplementedError, RuntimeError, ValueError):
-                # Unix-only API: on Windows (or outside the main
-                # thread) run() still turns KeyboardInterrupt into a
-                # clean stop; SIGTERM has no fallback there.
-                pass
 
     def _remove_signal_handlers(self) -> None:
         loop = self._signal_loop
@@ -768,6 +767,6 @@ class Bot:
             asyncio.run(self.start())
         except KeyboardInterrupt:
             pass
-        except ConfigError as e:
+        except (ConfigError, AuthError) as e:
             print(f"rootbot: cannot start: {e}", file=sys.stderr)
             raise SystemExit(1) from e
