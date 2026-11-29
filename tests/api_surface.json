@@ -2,15 +2,17 @@
   "rootbot": {
     "APIError": "APIError(message: str, status: int | None = None, service: str | None = None, method: str | None = None) -> None",
     "AuthError": "AuthError",
-    "Bot": "Bot(token: str | None = None, api: rootbot.client.RootApi | None = None, config: rootbot.config.BotConfig | None = None, clock: collections.abc.Callable[[], float] | None = None)",
-    "BotConfig": "BotConfig(token: rootbot.config.SecretStr | None = None, prefix: str = '!', community_id: str | None = None, container_id: str | None = None, communities: list[typing.Any] = <factory>, error_reply: str | None = None, poll_seconds: float = 2.0, rescan_seconds: float = 60.0, owner_id: str | None = None, auto_help: bool = True, message_limit: int = 2000, cooldown_reply: str | None = None, extra: dict[str, typing.Any] = <factory>) -> None",
+    "Bot": "Bot(token: str | None = None, api: rootbot.client.RootApi | None = None, config: rootbot.config.BotConfig | None = None, clock: rootbot.clock.Clock | collections.abc.Callable[[], float] | None = None)",
+    "BotConfig": "BotConfig(token: rootbot.config.SecretStr | None = None, prefix: str = '!', community_id: str | None = None, container_id: str | None = None, communities: list[typing.Any] = <factory>, error_reply: str | None = None, poll_seconds: float = 2.0, rescan_seconds: float = 60.0, request_timeout: float = 30.0, shutdown_timeout: float = 5.0, send_queue_size: int = 100, payload_dir: str | None = None, owner_id: str | None = None, auto_help: bool = True, message_limit: int = 2000, cooldown_reply: str | None = None, extra: dict[str, typing.Any] = <factory>) -> None",
     "Channel": "Channel(id: str, name: str | None = None, type: int | None = None, members: list[str] = <factory>, community_id: str | None = None) -> None",
+    "Clock": "Clock(*args, **kwargs)",
     "Command": "Command(name: str, handler: collections.abc.Callable[['Context'], collections.abc.Awaitable[typing.Any]], brief: str = '', usage: str = '', cooldown: float = 0.0, aliases: tuple[str, ...] = (), owner_only: bool = False) -> None",
     "Community": "Community(id: str, name: str | None = None, default_channel_id: str | None = None) -> None",
     "ConfigError": "ConfigError",
     "Context": "Context(bot: 'Bot', message: rootbot.models.Message, command: str, args: str)",
     "ConversionError": "ConversionError(message: str, value: str | None = None, kind: str | None = None) -> None",
     "EntityCache": "EntityCache(maxsize: int = 1024)",
+    "Health": "Health(running: bool, last_poll_age: float | None, healthy: bool) -> None",
     "Member": "Member(user_id: str, community_id: str | None = None, name: str | None = None, roles: list[typing.Any] = <factory>) -> None",
     "Message": "Message(id: str, user_id: str | None = None, user_name: str | None = None, content: str | None = None, container_id: str | None = None, community_id: str | None = None) -> None",
     "NetworkError": "NetworkError(message: str, status: int | None = None, service: str | None = None, method: str | None = None) -> None",
@@ -19,9 +21,10 @@
     "RateLimitError": "RateLimitError(message: str, status: int | None = None, service: str | None = None, method: str | None = None) -> None",
     "RetryPolicy": "RetryPolicy(max_attempts: int = 3, base_delay: float = 0.5, max_delay: float = 8.0) -> None",
     "Role": "Role(id: str, name: str | None = None, community_id: str | None = None) -> None",
-    "RootApi": "RootApi(token: str, retry: rootbot.client.RetryPolicy | None = None, sleep: collections.abc.Callable[[float], None] | None = None, rand: collections.abc.Callable[[], float] | None = None)",
+    "RootApi": "RootApi(token: str, retry: rootbot.client.RetryPolicy | None = None, sleep: collections.abc.Callable[[float], None] | None = None, rand: collections.abc.Callable[[], float] | None = None, timeout: float = 30, record_dir: str | None = None)",
     "RootBotError": "RootBotError",
     "SecretStr": "SecretStr(value: str) -> None",
+    "SystemClock": "SystemClock()",
     "TokenMissingError": "TokenMissingError",
     "Track": "Track(title: str, url: str, duration: int | None = None, author: str | None = None) -> None",
     "User": "User(id: str, name: str | None = None) -> None",
@@ -30,19 +33,25 @@
     "load_token": "load_token(env_file: str | None = None) -> str"
   },
   "rootbot.bot": {
-    "Bot": "Bot(token: str | None = None, api: rootbot.client.RootApi | None = None, config: rootbot.config.BotConfig | None = None, clock: collections.abc.Callable[[], float] | None = None)",
+    "Bot": "Bot(token: str | None = None, api: rootbot.client.RootApi | None = None, config: rootbot.config.BotConfig | None = None, clock: rootbot.clock.Clock | collections.abc.Callable[[], float] | None = None)",
     "Command": "Command(name: str, handler: collections.abc.Callable[['Context'], collections.abc.Awaitable[typing.Any]], brief: str = '', usage: str = '', cooldown: float = 0.0, aliases: tuple[str, ...] = (), owner_only: bool = False) -> None",
-    "Context": "Context(bot: 'Bot', message: rootbot.models.Message, command: str, args: str)"
+    "Context": "Context(bot: 'Bot', message: rootbot.models.Message, command: str, args: str)",
+    "Health": "Health(running: bool, last_poll_age: float | None, healthy: bool) -> None"
   },
   "rootbot.cache": {
     "EntityCache": "EntityCache(maxsize: int = 1024)"
   },
   "rootbot.client": {
     "RetryPolicy": "RetryPolicy(max_attempts: int = 3, base_delay: float = 0.5, max_delay: float = 8.0) -> None",
-    "RootApi": "RootApi(token: str, retry: rootbot.client.RetryPolicy | None = None, sleep: collections.abc.Callable[[float], None] | None = None, rand: collections.abc.Callable[[], float] | None = None)"
+    "RootApi": "RootApi(token: str, retry: rootbot.client.RetryPolicy | None = None, sleep: collections.abc.Callable[[float], None] | None = None, rand: collections.abc.Callable[[], float] | None = None, timeout: float = 30, record_dir: str | None = None)"
+  },
+  "rootbot.clock": {
+    "CallableClock": "CallableClock(fn: collections.abc.Callable[[], float]) -> None",
+    "Clock": "Clock(*args, **kwargs)",
+    "SystemClock": "SystemClock()"
   },
   "rootbot.config": {
-    "BotConfig": "BotConfig(token: rootbot.config.SecretStr | None = None, prefix: str = '!', community_id: str | None = None, container_id: str | None = None, communities: list[typing.Any] = <factory>, error_reply: str | None = None, poll_seconds: float = 2.0, rescan_seconds: float = 60.0, owner_id: str | None = None, auto_help: bool = True, message_limit: int = 2000, cooldown_reply: str | None = None, extra: dict[str, typing.Any] = <factory>) -> None",
+    "BotConfig": "BotConfig(token: rootbot.config.SecretStr | None = None, prefix: str = '!', community_id: str | None = None, container_id: str | None = None, communities: list[typing.Any] = <factory>, error_reply: str | None = None, poll_seconds: float = 2.0, rescan_seconds: float = 60.0, request_timeout: float = 30.0, shutdown_timeout: float = 5.0, send_queue_size: int = 100, payload_dir: str | None = None, owner_id: str | None = None, auto_help: bool = True, message_limit: int = 2000, cooldown_reply: str | None = None, extra: dict[str, typing.Any] = <factory>) -> None",
     "SecretStr": "SecretStr(value: str) -> None",
     "load_config": "load_config(env_file: str | None = None, json_file: str | None = None) -> rootbot.config.BotConfig",
     "load_token": "load_token(env_file: str | None = None) -> str"
@@ -68,6 +77,7 @@
     "TokenMissingError": "TokenMissingError"
   },
   "rootbot.logging": {
+    "RedactingFormatter": "RedactingFormatter(fmt=None, datefmt=None, style='%', validate=True, *, defaults=None)",
     "RedactionFilter": "RedactionFilter(name='')",
     "configure_logging": "configure_logging(level: int = 20, fmt: str | None = None) -> None",
     "get_logger": "get_logger(name: str) -> logging.Logger",
@@ -76,7 +86,7 @@
   },
   "rootbot.middleware": {
     "logging_middleware": "logging_middleware(logger: logging.Logger | None = None) -> collections.abc.Callable[['Context', collections.abc.Callable[[], collections.abc.Awaitable[object]]], collections.abc.Awaitable[object]]",
-    "rate_limit_middleware": "rate_limit_middleware(limit: int = 5, per_seconds: float = 60.0, clock: collections.abc.Callable[[], float] | None = None, reply: str | None = None) -> collections.abc.Callable[['Context', collections.abc.Callable[[], collections.abc.Awaitable[object]]], collections.abc.Awaitable[object]]"
+    "rate_limit_middleware": "rate_limit_middleware(limit: int = 5, per_seconds: float = 60.0, clock: rootbot.clock.Clock | collections.abc.Callable[[], float] | None = None, reply: str | None = None) -> collections.abc.Callable[['Context', collections.abc.Callable[[], collections.abc.Awaitable[object]]], collections.abc.Awaitable[object]]"
   },
   "rootbot.models": {
     "Channel": "Channel(id: str, name: str | None = None, type: int | None = None, members: list[str] = <factory>, community_id: str | None = None) -> None",
@@ -89,7 +99,7 @@
     "VoiceMember": "VoiceMember(user_id: str, channel_id: str | None = None, community_id: str | None = None, is_muted: bool = False, is_deafened: bool = False, is_video: bool = False, is_screen: bool = False) -> None"
   },
   "rootbot.music": {
-    "Lavalink": "Lavalink(base_url: str = 'http://127.0.0.1:2333', password: str | None = None, password_file: str | None = '/root/lavalink/PASSWORD.txt')",
+    "Lavalink": "Lavalink(base_url: str = 'http://127.0.0.1:2333', password: str | None = None, password_file: str | None = '/root/lavalink/PASSWORD.txt', timeout: float = 30.0)",
     "clean_query": "clean_query(text: str | None) -> str | None",
     "info_track": "info_track(track: dict[str, typing.Any] | None) -> rootbot.models.Track | None",
     "youtube_id": "youtube_id(url: str) -> str | None"
@@ -100,7 +110,8 @@
     "fake_channel": "fake_channel(channel_id: str, name: str = 'general', type: int = 1, community_id: str | None = None) -> rootbot.models.Channel",
     "fake_community": "fake_community(community_id: str, name: str = 'Community') -> rootbot.models.Community",
     "fake_message": "fake_message(message_id: str, user_id: str, content: str, container_id: str, community_id: str, user_name: str | None = None) -> rootbot.models.Message",
-    "fake_voice_member": "fake_voice_member(user_id: str, channel_id: str, community_id: str) -> rootbot.models.VoiceMember"
+    "fake_voice_member": "fake_voice_member(user_id: str, channel_id: str, community_id: str) -> rootbot.models.VoiceMember",
+    "load_payload_fixture": "load_payload_fixture(path: str) -> dict[str, typing.Any]"
   },
   "rootbot.text": {
     "split_message": "split_message(text: str, limit: int = 2000) -> list[str]"
