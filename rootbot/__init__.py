@@ -10,9 +10,12 @@ from rootbot.errors import (
     ConversionError,
     NetworkError,
     NotFoundError,
+    PluginConflictError,
     PluginDependencyError,
     PluginError,
     PluginNotLoadedError,
+    PluginSetupError,
+    PluginTimeoutError,
     PluginVersionError,
     ProtocolError,
     RateLimitError,
@@ -30,11 +33,18 @@ from rootbot.models import (
     User,
     VoiceMember,
 )
-from rootbot.plugins import Plugin, PluginInfo
+from rootbot.plugins import (
+    PLUGIN_API_VERSION,
+    Plugin,
+    PluginContext,
+    PluginInfo,
+    PluginState,
+)
 
 __version__ = "0.2.0"
 
 __all__ = [
+    "PLUGIN_API_VERSION",
     "APIError",
     "AuthError",
     "Bot",
@@ -53,10 +63,15 @@ __all__ = [
     "NetworkError",
     "NotFoundError",
     "Plugin",
+    "PluginConflictError",
+    "PluginContext",
     "PluginDependencyError",
     "PluginError",
     "PluginInfo",
     "PluginNotLoadedError",
+    "PluginSetupError",
+    "PluginState",
+    "PluginTimeoutError",
     "PluginVersionError",
     "ProtocolError",
     "RateLimitError",
