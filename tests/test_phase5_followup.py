@@ -11,12 +11,14 @@ Everything runs on fakes; no network, no live Root, no Lavalink.
 """
 
 import asyncio
+import os
 import shutil
 import sys
 import types
 
 import pytest
 
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.modules.setdefault("livekit", types.ModuleType("livekit"))
 sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
 
@@ -305,3 +307,236 @@ def test_bot_requires_satisfied_runs_the_handler():
         assert _replies(bot) == []
 
     asyncio.run(scenario())
+
+
+# --- Item 3: voice reconnect (drop detection, backoff, resume) -----
+
+from examples.musicbot import musicbot as bot_module
+from examples.musicbot.musicbot import ServeBot
+from rootbot.testing import FakePlayer
+from rootbot.voiceio import live_processes
+
+VA = "aaaaaaaa-3333-4333-8333-333333333333"
+CFG = {
+    "community_id": CA,
+    "container_id": VA,
+    "communities": [{"id": CA, "name": "Alpha"}],
+}
+MSG = {"user_id": USER_A, "container_id": TA, "community_id": CA}
+
+
+class FakeServeApi:
+    def __init__(self):
+        self.presence = {}
+        self.communities = []
+        self.channels = {}
+        self.session_error = None
+        self.session_calls = 0
+
+    def webrtc_members(self, community_id, container_id):
+        return list(self.presence.get((community_id, container_id), []))
+
+    def list_communities(self):
+        return list(self.communities)
+
+    def list_channels(self, community_id):
+        return list(self.channels.get(community_id, []))
+
+    def session_create(self, community_id, container_id):
+        self.session_calls += 1
+        if self.session_error is not None:
+            raise self.session_error
+        return 2, "wss://fake.invalid", "fake-jwt"
+
+
+class StubWatcher:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, container_id, text):
+        self.sent.append((container_id, text))
+        return "sent-1"
+
+
+def make_serve_bot(clock=None):
+    bot = ServeBot(FakeServeApi(), dict(CFG))
+    bot.communities = {
+        CA: {"name": "Alpha", "channels": [{"id": VA, "name": "va", "type": 4}]},
+    }
+    bot.watcher = StubWatcher()
+    if clock is not None:
+        bot._clock_obj = clock
+    return bot
+
+
+def install_players(makers):
+    """Replace musicbot.Player with a factory over zero-arg makers."""
+    created = []
+
+    def factory(url, jwt):
+        player = makers[len(created)]()
+        created.append(player)
+        return player
+
+    orig = bot_module.Player
+    bot_module.Player = factory
+    return created, orig
+
+
+def test_fake_player_simulate_drop():
+    player = FakePlayer()
+    fired = []
+    player.on_disconnect = lambda: fired.append(True)
+    asyncio.run(player.connect())
+    player.simulate_drop(elapsed=12.0)
+    assert player.connected is False
+    assert player.dropped is True
+    assert player.last_elapsed == 12.0
+    assert fired == [True]
+
+
+def test_drop_during_playback_reconnects_and_resumes():
+    bot = make_serve_bot()
+    bot.schedule_idle_leave = lambda: None
+
+    class DropPlayer(FakePlayer):
+        async def play_process(self, proc):
+            self.played.append(proc)
+            self.simulate_drop(elapsed=30.0)
+            raise RuntimeError("room disconnected")
+
+    class FinishPlayer(FakePlayer):
+        async def play_process(self, proc):
+            self.played.append(proc)
+            self.last_elapsed = 70.0
+
+    created, orig_player = install_players([FinishPlayer])
+    orig_open = bot_module.open_stream
+    seeks = []
+
+    def fake_open(player, url, seek=0):
+        seeks.append(seek)
+        return (url, seek)
+
+    bot_module.open_stream = fake_open
+    try:
+        bot.player = DropPlayer()
+        bot.voice_container = VA
+        bot.voice_community = CA
+        track = {
+            "title": "Song",
+            "url": "https://www.youtube.com/watch?v=vid1",
+            "duration": 100_000,
+            "author": "X",
+        }
+        bot.queue = [bot.make_item(track, MSG)]
+        asyncio.run(bot.playback_loop())
+    finally:
+        bot_module.open_stream = orig_open
+        bot_module.Player = orig_player
+    # The track resumed on the fresh player at the drop position,
+    # then played out; the session and queue state are coherent.
+    assert seeks == [0, 30.0]
+    assert bot.player is created[0]
+    assert bot.player.connected is True
+    assert bot.voice_container == VA
+    assert bot.current is None
+    assert bot.queue == []
+    assert live_processes() == []
+
+
+def test_reconnect_exhaustion_clears_state_and_notifies():
+    clock = FakeClock()
+    bot = make_serve_bot(clock=clock)
+    bot._reconnect_rand = lambda: 1.0
+    dead = FakePlayer()
+    dead.connected = True
+    bot.player = dead
+    bot.voice_container = VA
+    bot.voice_community = CA
+    dead.simulate_drop()
+    attempts = []
+
+    def factory(url, jwt):
+        attempts.append(1)
+        return FakePlayer(fail_connect=True)
+
+    orig_player = bot_module.Player
+    bot_module.Player = factory
+    try:
+
+        async def scenario():
+            task = asyncio.ensure_future(bot.reconnect_voice(notify_container=TA))
+            for _ in range(60):
+                await _pump(3)
+                if task.done():
+                    break
+                clock.advance(1)
+            return await task
+
+        result = asyncio.run(scenario())
+    finally:
+        bot_module.Player = orig_player
+    assert result is False
+    assert len(attempts) == bot_module.RECONNECT_MAX_ATTEMPTS
+    # Full-jitter backoff with rand == 1: base 1s doubling, cap 30s.
+    assert clock.sleeps == [1.0, 2.0, 4.0, 8.0]
+    assert all(0.0 <= s <= 30.0 for s in clock.sleeps)
+    # Clean idle: no player, no voice target, no orphan processes,
+    # and the channel was told.
+    assert bot.player is None
+    assert bot.voice_container is None
+    assert bot.voice_community is None
+    assert (TA, bot_module.VOICE_DROP_REPLY) in bot.watcher.sent
+    assert live_processes() == []
+
+
+def test_watchdog_detects_silent_drop_and_reconnects():
+    clock = FakeClock()
+    bot = make_serve_bot(clock=clock)
+    live = FakePlayer()
+    live.connected = True
+    bot.player = live
+    bot.voice_container = VA
+    bot.voice_community = CA
+    created, orig_player = install_players([FakePlayer])
+    try:
+
+        async def scenario():
+            await bot.voice_watchdog()
+            assert bot._voice_seen_connected is True
+            live.connected = False  # silent drop: no flag, no event
+            clock.advance(bot_module.VOICE_WATCHDOG_SECONDS + 1)
+            await bot.voice_watchdog()
+            for _ in range(20):
+                await _pump(3)
+                if bot._reconnect_task is None:
+                    break
+
+        asyncio.run(scenario())
+    finally:
+        bot_module.Player = orig_player
+    assert bot.player is created[0]
+    assert bot.player.connected is True
+    assert bot._reconnect_task is None
+
+
+def test_watchdog_leaves_playback_drops_to_the_loop():
+    clock = FakeClock()
+    bot = make_serve_bot(clock=clock)
+    dead = FakePlayer()
+    dead.connected = True
+    bot.player = dead
+    bot.voice_container = VA
+    bot.voice_community = CA
+
+    async def scenario():
+        await bot.voice_watchdog()
+        dead.simulate_drop()
+        bot.play_task = object()  # playback is running: loop owns it
+        clock.advance(bot_module.VOICE_WATCHDOG_SECONDS + 1)
+        await bot.voice_watchdog()
+        assert bot._reconnect_task is None
+
+    asyncio.run(scenario())
+    assert bot.player is dead

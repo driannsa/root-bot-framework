@@ -2,11 +2,12 @@ import asyncio
 import contextlib
 import json
 import os
+import random
 import sys
 import time
 
 from rootbot.bot import Bot
-from rootbot.client import RootApi
+from rootbot.client import RetryPolicy, RootApi
 from rootbot.config import BotConfig, load_token
 from rootbot.errors import TokenMissingError
 from rootbot.models import Message
@@ -38,7 +39,19 @@ HELP_TEXT = (
     "!remove <n>, !clear, !ping, !help"
 )
 PROVIDER_DOWN_REPLY = "Could not reach the music service. Try again in a bit."
+VOICE_DROP_REPLY = (
+    "Lost the voice connection and could not reconnect. "
+    "The queue is kept; use !play to restart playback."
+)
 IDLE_LEAVE_SECONDS = 300
+# Voice reconnect (Phase 5 follow-up): bounded attempts, delays from
+# the framework's full-jitter policy (base 1s doubling, capped 30s),
+# slept on the bot's Clock so tests advance them deterministically.
+RECONNECT_MAX_ATTEMPTS = 5
+RECONNECT_POLICY = RetryPolicy(
+    max_attempts=RECONNECT_MAX_ATTEMPTS, base_delay=1.0, max_delay=30.0
+)
+VOICE_WATCHDOG_SECONDS = 5.0
 PICK_TIMEOUT_SECONDS = 60
 RESCAN_SECONDS = 60
 AUTOPLAY_REFILL = 5
@@ -157,6 +170,10 @@ class ServeBot(Bot):
         self.dashboard_pinned = False
         self.dashboard_last_content = None
         self.dashboard_last_edit = 0
+        self._reconnect_rand = random.random
+        self._watchdog_last = 0.0
+        self._voice_seen_connected = False
+        self._reconnect_task = None
         self._register_framework()
 
     def _register_framework(self):
@@ -169,6 +186,7 @@ class ServeBot(Bot):
         @fw.event
         async def on_tick(bot):
             await self.refresh_dashboard()
+            await self.voice_watchdog()
 
         @fw.event
         async def on_message(message):
@@ -475,6 +493,105 @@ class ServeBot(Bot):
             self.voice_community = None
             print("serve: left voice room", flush=True)
 
+    def voice_dropped(self):
+        """True when a voice session exists but its transport died.
+
+        The signal is the player's ``dropped`` flag (set by the
+        LiveKit room's disconnect event); players without one read
+        as never dropped.
+        """
+        return self.player is not None and bool(getattr(self.player, "dropped", False))
+
+    async def reconnect_voice(self, notify_container=None):
+        """Rejoin the current voice room after a transport drop.
+
+        The dead player is torn down first (disconnect stops and
+        reaps its processes), and each attempt goes through
+        ensure_voice, so a failed attempt never installs a
+        half-connected player. Attempts are bounded
+        (RECONNECT_MAX_ATTEMPTS) with the framework's full-jitter
+        backoff slept on the bot's Clock. Returns True on success.
+
+        On exhaustion the voice state is cleared and the bot goes
+        idle; the queue is kept, and when ``notify_container`` is
+        given the failure is reported there. Playback state is not
+        touched: resuming the current track is the playback loop's
+        job, using the position it tracked.
+        """
+        community_id, target = self.voice_community, self.voice_container
+        if self.player is not None:
+            with contextlib.suppress(Exception):
+                await self.player.disconnect()
+            self.player = None
+        if not community_id or not target:
+            return False
+        for attempt in range(1, RECONNECT_MAX_ATTEMPTS + 1):
+            if self.leave_now:
+                break
+            self.pending_voice = (community_id, target)
+            try:
+                await self.ensure_voice()
+            except Exception as e:
+                print(
+                    f"serve: voice reconnect attempt {attempt} failed: {e!r}",
+                    flush=True,
+                )
+            if self.player is not None and self.player.connected:
+                print("serve: voice reconnected", flush=True)
+                return True
+            if attempt < RECONNECT_MAX_ATTEMPTS:
+                delay = RECONNECT_POLICY.delay_for(attempt, self._reconnect_rand)
+                await self.clock.sleep(delay)
+        self.voice_container = None
+        self.voice_community = None
+        if notify_container:
+            await self.say(notify_container, VOICE_DROP_REPLY)
+        return False
+
+    async def voice_watchdog(self):
+        """One watchdog step: notice a dead session while idle.
+
+        Runs from on_tick, gated to one liveness check per
+        VOICE_WATCHDOG_SECONDS of bot-clock time. A drop is the
+        player's ``dropped`` flag, or ``connected`` having flipped
+        to False since a previous check saw it up (the silent case,
+        where the transport fired no event). Drops during playback
+        belong to the playback loop, which owns the resume; the
+        watchdog covers the idle session, where nothing else is
+        looking at the player. Idle-drop rule: try to reconnect
+        (bounded, via reconnect_voice, in the background so the
+        tick never blocks); on failure the voice state is cleared
+        and the next !play rejoins from scratch.
+        """
+        now = self.clock.monotonic()
+        if now - self._watchdog_last < VOICE_WATCHDOG_SECONDS:
+            return
+        self._watchdog_last = now
+        player = self.player
+        if player is None:
+            self._voice_seen_connected = False
+            return
+        if player.connected:
+            self._voice_seen_connected = True
+            return
+        dropped = bool(getattr(player, "dropped", False)) or (
+            self._voice_seen_connected
+        )
+        self._voice_seen_connected = False
+        if (
+            not dropped
+            or self.play_task is not None
+            or self._reconnect_task is not None
+        ):
+            return
+        self._reconnect_task = asyncio.ensure_future(self._watchdog_reconnect())
+
+    async def _watchdog_reconnect(self):
+        try:
+            await self.reconnect_voice()
+        finally:
+            self._reconnect_task = None
+
     def cancel_idle(self):
         if self.idle_task:
             self.idle_task.cancel()
@@ -567,8 +684,27 @@ class ServeBot(Bot):
                     while True:
                         self.interrupted = False
                         proc = open_stream(self.player, item["url"], seek=offset)
-                        await self.player.play_process(proc)
+                        try:
+                            await self.player.play_process(proc)
+                        except Exception:
+                            if not self.voice_dropped():
+                                raise
+                            # The session died mid-track; handled
+                            # below as a drop, not a stream error.
                         played = offset + self.player.last_elapsed
+                        if self.voice_dropped():
+                            # Session drop, not a track event: rejoin
+                            # and resume this track at the position
+                            # reached. The early-EOF resume budget
+                            # below is a different mechanism and is
+                            # not consumed by a drop.
+                            if await self.reconnect_voice(
+                                notify_container=item["container_id"]
+                            ):
+                                offset = played
+                                continue
+                            reason = "dropped"
+                            break
                         if self.interrupted:
                             reason = "stopped" if self.leave_now else "skipped"
                             break
@@ -589,7 +725,7 @@ class ServeBot(Bot):
                         f"{played:.0f}s of {dur_label} reason={reason}",
                         flush=True,
                     )
-                    if reason in ("skipped", "stopped"):
+                    if reason in ("skipped", "stopped", "dropped"):
                         break
                     if self.loop_mode == "track":
                         continue
