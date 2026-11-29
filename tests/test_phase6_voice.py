@@ -476,11 +476,21 @@ def test_drop_gave_up_after_bounded_attempts():
         await conn.play_url(URL)
         waiter = asyncio.ensure_future(conn.wait_finished())
         # Drive the FakeClock through the reconnect backoffs.
-        for _ in range(200):
+        # Pump until the waiter lands, however long the executor
+        # round trips take: each attempt crosses one (session
+        # creation), and a fixed yield budget can outrun the
+        # executor thread under load, after which the old code
+        # hung forever on the await below (the clock is never
+        # advanced again). On exhaustion, fail with the state.
+        for _ in range(100000):
             await _pump(5)
             if waiter.done():
                 break
             clock.advance(30)
+        assert waiter.done(), (
+            f"reconnect never gave up: events={events}, "
+            f"players created={len(created)}, clock at {clock.moment}"
+        )
         assert await waiter is FinishReason.DROPPED
         assert events == [VoiceEvent.DROPPED, VoiceEvent.GAVE_UP]
         assert len(created) == 6  # the original + 5 reconnect attempts
