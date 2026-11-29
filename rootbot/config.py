@@ -63,6 +63,8 @@ class BotConfig:
     request_timeout: float = 30.0
     shutdown_timeout: float = 5.0
     send_queue_size: int = 100
+    max_inflight_dispatches: int = 32
+    max_pending_asks_per_user: int = 1
     payload_dir: str | None = None
     owner_id: str | None = None
     auto_help: bool = True
@@ -126,6 +128,14 @@ class BotConfig:
             )
         if self.send_queue_size < 1:
             raise ConfigError("send_queue_size must be at least 1")
+        for key in ("max_inflight_dispatches", "max_pending_asks_per_user"):
+            value = getattr(self, key)
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ConfigError(
+                    f"{key} must be an integer, got {_type_name(value)}"
+                )
+            if value < 1:
+                raise ConfigError(f"{key} must be at least 1")
         if self.payload_dir is not None and not isinstance(self.payload_dir, str):
             raise ConfigError(
                 f"payload_dir must be a string or None, "

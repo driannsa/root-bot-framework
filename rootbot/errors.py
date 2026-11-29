@@ -9,6 +9,7 @@ __all__ = [
     "RateLimitError",
     "RootBotError",
     "TokenMissingError",
+    "TooManyWaitersError",
     "WaitTimeoutError",
 ]
 
@@ -79,6 +80,20 @@ class WaitTimeoutError(RootBotError, TimeoutError):
     Internal audience: the message names the event and the timeout,
     which is log material, not chat copy.
     """
+
+
+class TooManyWaitersError(RootBotError):
+    """One more pending wait for a user would exceed the cap.
+
+    Raised by ``Bot.wait_for`` (and so by ``Context.ask``) when the
+    user already has ``BotConfig.max_pending_asks_per_user`` waits
+    pending. Failing fast beats queueing silently: the caller learns
+    immediately instead of hanging until a timeout that may never
+    be the real problem. ``user_facing``: the message is written
+    for the person who hit the cap and may be shown in chat.
+    """
+
+    user_facing = True
 
 
 class ConfigError(RootBotError):

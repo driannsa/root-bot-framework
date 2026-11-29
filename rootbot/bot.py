@@ -16,6 +16,8 @@ from rootbot.errors import (
     AuthError,
     ConfigError,
     ConversionError,
+    RootBotError,
+    TooManyWaitersError,
     WaitTimeoutError,
 )
 from rootbot.logging import get_logger, register_secret
@@ -56,11 +58,18 @@ BotPermissionCheck = Callable[["Context"], str | None]
 
 @dataclass
 class _Waiter:
-    """One pending ``Bot.wait_for`` call, resolved by ``Bot.emit``."""
+    """One pending ``Bot.wait_for`` call, resolved by ``Bot.emit``.
+
+    ``user`` attributes the wait to a person when the caller knows
+    one (``Context.ask`` passes the author); it is what the
+    per-user pending cap counts. Anonymous waits (``user=None``)
+    are not capped: the framework cannot attribute them.
+    """
 
     event: str
     check: Callable[..., bool] | None
     future: asyncio.Future[Any]
+    user: str | None = None
 
 
 @dataclass(frozen=True)
@@ -164,7 +173,21 @@ class Context:
         the same channel. Other authors' messages are ignored. Raises
         :class:`rootbot.errors.WaitTimeoutError` after ``timeout``
         seconds on the bot's clock (None waits forever).
+
+        One pending question per author: while an earlier ``ask``
+        from the same author is still waiting, a second one raises
+        :class:`rootbot.errors.TooManyWaitersError` immediately,
+        before the prompt is even sent (the cap is
+        ``BotConfig.max_pending_asks_per_user``).
         """
+        if (
+            self.bot._pending_waits_for(self.author_id)
+            >= self.bot.config.max_pending_asks_per_user
+        ):
+            raise TooManyWaitersError(
+                "You already have a question pending; answer it, or "
+                "wait for it to time out, before asking again."
+            )
         await self.reply(prompt)
 
         def _from_author(message: Message) -> bool:
@@ -173,7 +196,9 @@ class Context:
                 and message.container_id == self.container_id
             )
 
-        result = await self.bot.wait_for("on_message", _from_author, timeout=timeout)
+        result = await self.bot.wait_for(
+            "on_message", _from_author, timeout=timeout, user=self.author_id
+        )
         return cast(Message, result)
 
     async def send(self, container_id: str, text: str) -> str | None:
@@ -478,11 +503,19 @@ class Bot:
                 result = args[0] if len(args) == 1 else (args if args else None)
                 waiter.future.set_result(result)
 
+    def _pending_waits_for(self, user: str | None) -> int:
+        """How many waits are currently pending for one user."""
+        if user is None:
+            return 0
+        return sum(1 for waiter in self._waiters if waiter.user == user)
+
     async def wait_for(
         self,
         event: str,
         check: Callable[..., bool] | None = None,
         timeout: float | None = None,  # noqa: ASYNC109 - Clock timeout, see ask()
+        *,
+        user: str | None = None,
     ) -> Any:
         """Wait for the next event matching ``check`` and return its payload.
 
@@ -498,11 +531,28 @@ class Bot:
         raises :class:`rootbot.errors.WaitTimeoutError`. Cancelling
         the caller removes the waiter: no future is left behind for
         ``emit`` to trip over, on either path.
+
+        ``user`` attributes the wait to a person. Attributed waits
+        are capped per user at
+        ``BotConfig.max_pending_asks_per_user``: one more pending
+        wait for a user already at the cap raises
+        :class:`rootbot.errors.TooManyWaitersError` immediately
+        instead of queueing silently. ``Context.ask`` always
+        attributes its wait to the author.
         """
         if event not in self._events:
             raise ValueError(f"unknown event: {event}")
+        if (
+            user is not None
+            and self._pending_waits_for(user)
+            >= self.config.max_pending_asks_per_user
+        ):
+            raise TooManyWaitersError(
+                f"too many pending waits for one user "
+                f"(limit {self.config.max_pending_asks_per_user})"
+            )
         future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
-        waiter = _Waiter(event, check, future)
+        waiter = _Waiter(event, check, future, user)
         self._waiters.append(waiter)
         try:
             if timeout is None:
@@ -864,6 +914,17 @@ class Bot:
         except ConversionError as e:
             log.info(f"serve: bad argument: {prefix}{name}: {e}")
             await self.say(ctx.container_id, f"Invalid argument: {e}")
+        except RootBotError as e:
+            # ADR-002 audience split: a user-facing framework error
+            # is written for chat, so the user sees it; an internal
+            # one is log material and gets the generic treatment.
+            if e.user_facing:
+                log.info(f"serve: user-facing error: {prefix}{name}: {e}")
+                await self.say(ctx.container_id, str(e))
+            else:
+                log.info(f"serve: handler error: {prefix}{name}: {e!r}")
+                if self.config.error_reply:
+                    await self.say(ctx.container_id, self.config.error_reply)
         except Exception as e:
             log.info(f"serve: handler error: {prefix}{name}: {e!r}")
             if self.config.error_reply:
@@ -1021,6 +1082,18 @@ class Bot:
         if watcher is None:
             return
         pending: set[asyncio.Task[bool]] = set()
+        # Bounded fan-out: at most max_inflight_dispatches handlers
+        # execute at once. Further messages wait on the semaphore in
+        # poll order — queued, never dropped — so a flood of slow or
+        # blocked handlers cannot pile up unbounded work; the cap is
+        # the only thing standing between a busy channel and an
+        # unbounded task set. Shutdown still cancels everything in
+        # ``pending``, semaphore waiters included.
+        semaphore = asyncio.Semaphore(self.config.max_inflight_dispatches)
+
+        async def _dispatch_capped(message: Message | dict[str, Any]) -> bool:
+            async with semaphore:
+                return await self.dispatch(message)
 
         def _dispatch_done(task: asyncio.Task[bool]) -> None:
             pending.discard(task)
@@ -1039,7 +1112,7 @@ class Bot:
                     # its per-message sequential contract for direct
                     # callers; only the loop fans out.
                     for message in watcher.poll_all():
-                        task = asyncio.ensure_future(self.dispatch(message))
+                        task = asyncio.ensure_future(_dispatch_capped(message))
                         pending.add(task)
                         task.add_done_callback(_dispatch_done)
                     self._last_poll_at = self._now()
