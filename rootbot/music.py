@@ -60,10 +60,12 @@ class Lavalink:
         base_url: str = "http://127.0.0.1:2333",
         password: str | None = None,
         password_file: str | None = "/root/lavalink/PASSWORD.txt",
+        timeout: float = 30.0,
     ):
         self.base_url = base_url.rstrip("/")
         self._password = password
         self.password_file = password_file
+        self.timeout = timeout
 
     @classmethod
     def from_env(cls) -> "Lavalink":
@@ -94,7 +96,7 @@ class Lavalink:
             + urllib.parse.quote(identifier, safe="")
         )
         req = urllib.request.Request(url, headers={"Authorization": self.password()})
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with urllib.request.urlopen(req, timeout=self.timeout) as r:
             data = json.load(r)
         return data if isinstance(data, dict) else {}
 

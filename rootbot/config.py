@@ -60,6 +60,10 @@ class BotConfig:
     error_reply: str | None = None
     poll_seconds: float = 2.0
     rescan_seconds: float = 60.0
+    request_timeout: float = 30.0
+    shutdown_timeout: float = 5.0
+    send_queue_size: int = 100
+    payload_dir: str | None = None
     owner_id: str | None = None
     auto_help: bool = True
     message_limit: int = 2000
@@ -94,7 +98,12 @@ class BotConfig:
             raise ConfigError(
                 f"communities must be a list, got {_type_name(self.communities)}"
             )
-        for key in ("poll_seconds", "rescan_seconds"):
+        for key in (
+            "poll_seconds",
+            "rescan_seconds",
+            "request_timeout",
+            "shutdown_timeout",
+        ):
             value = getattr(self, key)
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise ConfigError(f"{key} must be a number, got {_type_name(value)}")
@@ -102,6 +111,24 @@ class BotConfig:
             raise ConfigError("poll_seconds must be positive")
         if self.rescan_seconds < 0:
             raise ConfigError("rescan_seconds must not be negative")
+        if self.request_timeout <= 0:
+            raise ConfigError("request_timeout must be positive")
+        if self.shutdown_timeout < 0:
+            raise ConfigError("shutdown_timeout must not be negative")
+        if isinstance(self.send_queue_size, bool) or not isinstance(
+            self.send_queue_size, int
+        ):
+            raise ConfigError(
+                f"send_queue_size must be an integer, "
+                f"got {_type_name(self.send_queue_size)}"
+            )
+        if self.send_queue_size < 1:
+            raise ConfigError("send_queue_size must be at least 1")
+        if self.payload_dir is not None and not isinstance(self.payload_dir, str):
+            raise ConfigError(
+                f"payload_dir must be a string or None, "
+                f"got {_type_name(self.payload_dir)}"
+            )
         if isinstance(self.message_limit, bool) or not isinstance(
             self.message_limit, int
         ):
@@ -176,6 +203,10 @@ def load_config(env_file: str | None = None, json_file: str | None = None) -> Bo
         "error_reply",
         "poll_seconds",
         "rescan_seconds",
+        "request_timeout",
+        "shutdown_timeout",
+        "send_queue_size",
+        "payload_dir",
         "owner_id",
         "auto_help",
         "message_limit",
