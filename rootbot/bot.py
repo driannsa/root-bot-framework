@@ -12,7 +12,7 @@ from rootbot.cache import EntityCache
 from rootbot.chat import ChatWatcher
 from rootbot.client import RootApi
 from rootbot.clock import Clock, as_clock
-from rootbot.config import BotConfig, SecretStr
+from rootbot.config import MODULE_NAME_RE, BotConfig, SecretStr
 from rootbot.converters import parse_bool, parse_duration, parse_float, parse_int
 from rootbot.errors import (
     AuthError,
@@ -790,7 +790,12 @@ class Bot:
         return [self._plugins[name].info() for name in sorted(self._plugins)]
 
     def _prepare_plugin(
-        self, plugin: Plugin, module: str | None, *, configured: bool = False
+        self,
+        plugin: Plugin,
+        module: str | None,
+        *,
+        configured: bool = False,
+        purge_modules: Iterable[str] = (),
     ) -> _PluginRecord:
         """Validate a plugin and open its record; no setup runs yet.
 
@@ -827,6 +832,7 @@ class Bot:
             version=version if isinstance(version, str) else "",
             module=module,
             configured=configured,
+            purge_modules=tuple(purge_modules),
         )
         record.context = PluginContext(self, record)
         self._plugins[name] = record
@@ -915,12 +921,29 @@ class Bot:
         Spawned tasks are tracked explicitly (``ctx.spawn``), so
         this is exact: nothing the plugin started through its
         context outlives the unload, and nothing else is touched.
+
+        The wait is bounded by BotConfig.plugin_task_cancel_timeout
+        (real time, like the other plugin timeouts): a task that
+        swallows CancelledError and keeps running cannot hang the
+        unload. A task still running after the bound is warned
+        about through the plugin's logger, naming the plugin and
+        the task, and abandoned: the unload completes without it.
         """
         tasks = [task for task in record.tasks if not task.done()]
         for task in tasks:
             task.cancel()
         if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+            _done, pending = await asyncio.wait(
+                tasks, timeout=self.config.plugin_task_cancel_timeout
+            )
+            if pending:
+                logger = record.context.logger if record.context is not None else log
+                for task in pending:
+                    logger.warning(
+                        f"plugin {record.name}: task {task!r} ignored "
+                        f"cancellation and is still running; the "
+                        f"unload continues without it"
+                    )
         record.tasks.clear()
 
     def _remove_plugin_registrations(self, record: _PluginRecord) -> None:
@@ -1147,19 +1170,38 @@ class Bot:
             await self._unload_plugin_locked(name)
 
     @staticmethod
-    def _purge_plugin_modules(module_path: str) -> None:
-        """Drop a plugin's package tree from ``sys.modules``.
+    def _purge_plugin_modules(
+        module_path: str, extra_modules: Iterable[str] = ()
+    ) -> None:
+        """Drop a plugin's modules from ``sys.modules`` before re-import.
 
-        Removes the plugin's own module and every submodule under
-        it, so the import that follows re-executes the whole tree
-        fresh. Nothing outside the prefix is touched: shared
-        libraries and framework modules keep their state (ADR-009
-        documents the exact scope).
+        The purge set is defined exactly (ADR-009):
+
+        - the plugin's **root package**: the top-level package of
+          its configured module (``myplugins`` for a plugin loaded
+          from ``myplugins.dice``), meaning that package itself and
+          every submodule under it. Plugins that share a top-level
+          package share this purge root: reloading one re-imports
+          the shared tree (already-imported objects elsewhere are
+          unaffected, as with any reload);
+        - plus every module the plugin's config entry declared in
+          ``purge_modules`` (the sibling-helper case: a top-level
+          module the plugin's package imports but does not own),
+          each with its own submodules.
+
+        Matching is on package boundaries only: a root matches a
+        sys.modules key exactly or as a ``root + "."`` prefix, so
+        purging ``music`` can never remove ``musicbox``. Nothing
+        else is ever purged: framework modules and shared libraries
+        the entry did not declare keep their state.
         """
-        prefix = module_path + "."
-        for key in [
-            key for key in sys.modules if key == module_path or key.startswith(prefix)
-        ]:
+        roots = {module_path.partition(".")[0], *extra_modules}
+        doomed = [
+            key
+            for key in sys.modules
+            if any(key == root or key.startswith(root + ".") for root in roots)
+        ]
+        for key in doomed:
             del sys.modules[key]
         importlib.invalidate_caches()
 
@@ -1179,6 +1221,7 @@ class Bot:
             version=old.version,
             module=old.module,
             configured=True,
+            purge_modules=old.purge_modules,
         )
         record.state = PluginState.FAILED
         record.error = str(error)
@@ -1220,13 +1263,16 @@ class Bot:
         instead. A plugin with loaded dependents cannot be reloaded
         either; unload the dependents first.
 
-        Before re-importing, ``sys.modules`` entries under the
-        plugin's own module prefix (the module itself and its
-        submodules) are purged, so the fresh import re-executes the
-        plugin's whole package tree. Modules outside that prefix
-        are NOT reloaded: framework modules and shared libraries
+        Before re-importing, the plugin's purge set is dropped
+        from ``sys.modules``: its root package (the top-level
+        package of its configured module, with every submodule)
+        plus any extra modules its config entry declared in
+        ``purge_modules``, so the fresh import re-executes those
+        trees from disk. Modules outside the purge set are NOT
+        reloaded: framework modules and undeclared shared libraries
         keep their state, and code that imported names from the
-        plugin earlier keeps the objects it already has (ADR-009).
+        plugin earlier keeps the objects it already has (ADR-009
+        defines the scope exactly).
 
         Failed-reload semantics (Std §4): if any step fails
         (teardown timeout or error, re-import error, validation or
@@ -1268,7 +1314,7 @@ class Bot:
                     raise failure
             del self._plugins[name]
             try:
-                self._purge_plugin_modules(module_path)
+                self._purge_plugin_modules(module_path, record.purge_modules)
                 module_obj = importlib.import_module(module_path)
                 instance = plugin_from_module(module_obj, module_path)
                 if getattr(instance, "name", None) != name:
@@ -1286,13 +1332,18 @@ class Bot:
                 )
                 self._plugins[name] = self._failed_reload_record(record, error)
                 raise error from e
-            record = self._prepare_plugin(instance, module_path, configured=True)
+            record = self._prepare_plugin(
+                instance,
+                module_path,
+                configured=True,
+                purge_modules=record.purge_modules,
+            )
             await self._activate_plugin(record)
 
     @staticmethod
     def _dependency_order(
-        batch: list[tuple[Plugin, str | None]],
-    ) -> tuple[list[tuple[Plugin, str | None]], list[str]]:
+        batch: list[tuple[Plugin, str | None, tuple[str, ...]]],
+    ) -> tuple[list[tuple[Plugin, str | None, tuple[str, ...]]], list[str]]:
         """Topologically order a batch by declared dependencies.
 
         Returns the ordered batch and the names that could not be
@@ -1301,12 +1352,12 @@ class Bot:
         per-plugin load check decides whether they are satisfied.
         """
         index_by_name: dict[str, int] = {}
-        for index, (plugin, _module) in enumerate(batch):
+        for index, (plugin, _module, _purge) in enumerate(batch):
             name = getattr(plugin, "name", None)
             if isinstance(name, str) and name and name not in index_by_name:
                 index_by_name[name] = index
         deps: list[set[int]] = []
-        for plugin, _module in batch:
+        for plugin, _module, _purge in batch:
             edges: set[int] = set()
             for dep in getattr(plugin, "dependencies", ()) or ():
                 if isinstance(dep, str) and dep in index_by_name:
@@ -1334,50 +1385,85 @@ class Bot:
         Each plugin is atomic (a failed setup rolls back), but the
         batch is not: plugins loaded before a failure stay loaded.
         """
-        batch: list[tuple[Plugin, str | None]] = [(plugin, None) for plugin in plugins]
+        batch: list[tuple[Plugin, str | None, tuple[str, ...]]] = [
+            (plugin, None, ()) for plugin in plugins
+        ]
         ordered, stuck = self._dependency_order(batch)
         if stuck:
             raise PluginDependencyError(f"plugin dependency cycle involving {stuck}")
         async with self._plugin_lock_for_loop():
-            for plugin, module in ordered:
-                record = self._prepare_plugin(plugin, module)
+            for plugin, module, purge_modules in ordered:
+                record = self._prepare_plugin(
+                    plugin, module, purge_modules=purge_modules
+                )
                 await self._activate_plugin(record)
 
     async def load_config_plugins(self) -> None:
         """Load the plugins named by ``BotConfig.plugins`` (T6.2).
 
         Entries are dotted module paths (the module defines
-        ``PLUGIN`` or ``Plugin``) or plugin objects, loaded in
-        dependency order. Every name seen here joins the configured
-        plugin list, which is the only set of names
-        :meth:`reload_plugin` will resolve. Startup isolation: a
-        plugin that cannot be imported or loaded is logged and left
-        marked FAILED; the bot still starts and other plugins still
-        load. Called by :meth:`start`; also safe to call directly.
+        ``PLUGIN`` or ``Plugin``), plugin objects, or dicts of the
+        form ``{"module": path, "purge_modules": [names]}``
+        declaring extra top-level modules a reload of that plugin
+        purges (see :meth:`_purge_plugin_modules` for the exact
+        purge scope). Entries load in dependency order. Every name
+        seen here joins the configured plugin list, which is the
+        only set of names :meth:`reload_plugin` will resolve.
+        Startup isolation: a plugin that cannot be imported or
+        loaded is logged and left marked FAILED; the bot still
+        starts and other plugins still load. Called by
+        :meth:`start`; also safe to call directly.
         """
         entries = list(self.config.plugins)
         if not entries:
             return
-        batch: list[tuple[Plugin, str | None]] = []
+        batch: list[tuple[Plugin, str | None, tuple[str, ...]]] = []
         for entry in entries:
-            if isinstance(entry, str):
+            if isinstance(entry, dict):
+                module_path = entry.get("module")
+                declared = entry.get("purge_modules", [])
+                if (
+                    not isinstance(module_path, str)
+                    or not MODULE_NAME_RE.match(module_path)
+                    or not isinstance(declared, list)
+                    or not all(
+                        isinstance(name, str) and MODULE_NAME_RE.match(name)
+                        for name in declared
+                    )
+                ):
+                    log.info(f"serve: plugin entry {entry!r} not loaded: malformed")
+                    continue
+                try:
+                    module_obj = importlib.import_module(module_path)
+                    batch.append(
+                        (
+                            plugin_from_module(module_obj, module_path),
+                            module_path,
+                            tuple(declared),
+                        )
+                    )
+                except Exception as e:
+                    log.info(f"serve: plugin module {module_path!r} not loaded: {e!r}")
+            elif isinstance(entry, str):
                 try:
                     module_obj = importlib.import_module(entry)
-                    batch.append((plugin_from_module(module_obj, entry), entry))
+                    batch.append((plugin_from_module(module_obj, entry), entry, ()))
                 except Exception as e:
                     log.info(f"serve: plugin module {entry!r} not loaded: {e!r}")
             else:
-                batch.append((entry, None))
+                batch.append((entry, None, ()))
         ordered, stuck = self._dependency_order(batch)
         if stuck:
             log.info(f"serve: plugin dependency cycle involving {stuck}; skipped")
         async with self._plugin_lock_for_loop():
-            for plugin, module in ordered:
+            for plugin, module, purge_modules in ordered:
                 name = getattr(plugin, "name", None)
                 if isinstance(name, str):
                     self._configured_plugins.add(name)
                 try:
-                    record = self._prepare_plugin(plugin, module, configured=True)
+                    record = self._prepare_plugin(
+                        plugin, module, configured=True, purge_modules=purge_modules
+                    )
                     await self._activate_plugin(record)
                 except PluginError as e:
                     log.info(f"serve: config plugin not loaded: {e}")
@@ -1731,6 +1817,19 @@ class Bot:
             return False
         plugin_owner = self._command_plugin.get(cmd.name)
         if plugin_owner is not None and plugin_owner in settings.disabled_plugins:
+            if cmd.name == "help" and self.config.auto_help:
+                # The community's help provider is the disabled
+                # plugin: fall back to the framework's own help
+                # (Std §4) instead of refusing. A community where
+                # the plugin providing help is turned off still
+                # gets a help answer, listing only what runs there.
+                log.info(
+                    f"serve: help plugin {plugin_owner} disabled in "
+                    f"community {message.community_id}; framework "
+                    f"help answers instead"
+                )
+                await self.say(ctx.container_id, self.help_text(ctx.community_id))
+                return True
             log.info(
                 f"serve: command {prefix}{name} belongs to plugin "
                 f"{plugin_owner}, disabled in community "
