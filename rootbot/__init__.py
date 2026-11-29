@@ -10,6 +10,10 @@ from rootbot.errors import (
     ConversionError,
     NetworkError,
     NotFoundError,
+    PluginDependencyError,
+    PluginError,
+    PluginNotLoadedError,
+    PluginVersionError,
     ProtocolError,
     RateLimitError,
     RootBotError,
@@ -26,6 +30,7 @@ from rootbot.models import (
     User,
     VoiceMember,
 )
+from rootbot.plugins import Plugin, PluginInfo
 
 __version__ = "0.2.0"
 
@@ -47,6 +52,12 @@ __all__ = [
     "Message",
     "NetworkError",
     "NotFoundError",
+    "Plugin",
+    "PluginDependencyError",
+    "PluginError",
+    "PluginInfo",
+    "PluginNotLoadedError",
+    "PluginVersionError",
     "ProtocolError",
     "RateLimitError",
     "RetryPolicy",
