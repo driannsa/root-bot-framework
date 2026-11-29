@@ -20,6 +20,7 @@ __all__ = [
     "VoiceBusyError",
     "VoiceJoinError",
     "VoicePlaybackError",
+    "VoiceUrlRejectedError",
     "WaitTimeoutError",
 ]
 
@@ -178,6 +179,23 @@ class VoicePlaybackError(PluginError):
     error is chained as the cause), and by ``seek`` when nothing
     is playing. A failure of a track already playing is reported
     through ``wait_finished`` as ``FinishReason.FAILED`` instead.
+    """
+
+
+class VoiceUrlRejectedError(VoicePlaybackError):
+    """A playback URL was rejected by the SSRF policy (Std §4).
+
+    Raised by ``VoiceConnection.play_url`` before any connection
+    is made, and recorded as the playback failure when a redirect
+    hop is rejected mid-fetch: the URL's scheme is not http/https,
+    it carries userinfo, its port is not allowed, it names a
+    playlist (HLS/DASH), or its host resolves to an address that
+    is not public (loopback, RFC1918, link-local including the
+    cloud metadata address, CGNAT, or an unwrapped embedded
+    address of an IPv4-mapped / 6to4 / NAT64 form) and is not on
+    ``BotConfig.allow_private_hosts``. The message names the host
+    and the reason, never the full URL: query strings carry
+    signed tokens and must not reach logs.
     """
 
 

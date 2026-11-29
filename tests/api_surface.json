@@ -48,6 +48,7 @@
   "VoiceJoinError": "VoiceJoinError",
   "VoiceMember": "VoiceMember(user_id: str, channel_id: str | None = None, community_id: str | None = None, is_muted: bool = False, is_deafened: bool = False, is_video: bool = False, is_screen: bool = False) -> None",
   "VoicePlaybackError": "VoicePlaybackError",
+  "VoiceUrlRejectedError": "VoiceUrlRejectedError",
   "WaitTimeoutError": "WaitTimeoutError",
   "load_config": "load_config(env_file: str | None = None, json_file: str | None = None) -> rootbot.config.BotConfig",
   "load_token": "load_token(env_file: str | None = None) -> str"
@@ -107,6 +108,7 @@
   "VoiceBusyError": "VoiceBusyError",
   "VoiceJoinError": "VoiceJoinError",
   "VoicePlaybackError": "VoicePlaybackError",
+  "VoiceUrlRejectedError": "VoiceUrlRejectedError",
   "WaitTimeoutError": "WaitTimeoutError"
  },
  "rootbot.logging": {
