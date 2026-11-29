@@ -57,6 +57,10 @@ class BotConfig:
     community_id: str | None = None
     container_id: str | None = None
     communities: list[Any] = field(default_factory=list)
+    # Plugins to load at startup (Std §4): dotted module paths
+    # (strings) or plugin objects, loaded in dependency order by
+    # Bot.load_config_plugins. Empty means no plugins, as before.
+    plugins: list[Any] = field(default_factory=list)
     error_reply: str | None = None
     poll_seconds: float = 2.0
     rescan_seconds: float = 60.0
@@ -102,6 +106,8 @@ class BotConfig:
             raise ConfigError(
                 f"communities must be a list, got {_type_name(self.communities)}"
             )
+        if not isinstance(self.plugins, list):
+            raise ConfigError(f"plugins must be a list, got {_type_name(self.plugins)}")
         for key in (
             "poll_seconds",
             "rescan_seconds",
@@ -220,6 +226,7 @@ def load_config(env_file: str | None = None, json_file: str | None = None) -> Bo
         "community_id",
         "container_id",
         "communities",
+        "plugins",
         "error_reply",
         "poll_seconds",
         "rescan_seconds",
