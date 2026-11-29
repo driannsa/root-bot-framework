@@ -1664,9 +1664,7 @@ def _write_myplugins_tree(tmp_path):
         )
         (subpkg / "state.py").write_text("count = 0\n", encoding="utf-8")
         (subpkg / "impl.py").write_text(impl, encoding="utf-8")
-    (pkg / "dice" / "helpers.py").write_text(
-        _MYPLUGINS_HELPERS_IMPL, encoding="utf-8"
-    )
+    (pkg / "dice" / "helpers.py").write_text(_MYPLUGINS_HELPERS_IMPL, encoding="utf-8")
 
 
 def _drop_modules(*roots):
@@ -1681,9 +1679,7 @@ def _drop_modules(*roots):
         del sys.modules[key]
 
 
-def test_plugins_sharing_a_package_load_and_reload_independently(
-    tmp_path, monkeypatch
-):
+def test_plugins_sharing_a_package_load_and_reload_independently(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(tmp_path))
     _write_myplugins_tree(tmp_path)
     _drop_modules("myplugins")
@@ -1719,9 +1715,7 @@ def test_plugins_sharing_a_package_load_and_reload_independently(
     asyncio.run(scenario())
 
 
-def test_load_refused_when_declared_purge_overlaps_loaded_plugin(
-    tmp_path, monkeypatch
-):
+def test_load_refused_when_declared_purge_overlaps_loaded_plugin(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(tmp_path))
     _write_myplugins_tree(tmp_path)
     _write_package(tmp_path, "otherpkg", _BASIC_IMPL.format(name="otherplug"))
@@ -1739,8 +1733,10 @@ def test_load_refused_when_declared_purge_overlaps_loaded_plugin(
         # reload of otherplug purge dice's modules: refused.
         assert bot.plugin_info("dice").state is PluginState.LOADED
         info = bot.plugin_info("otherplug")
-        assert info is not None and info.state is PluginState.FAILED
-        assert "dice" in info.error and "myplugins" in info.error
+        assert info is not None
+        assert info.state is PluginState.FAILED
+        assert "dice" in info.error
+        assert "myplugins" in info.error
         # The refused load registered nothing; dice still works.
         assert not await bot.dispatch(msg("!otherplugcmd", mid="a"))
         assert await bot.dispatch(msg("!dicecount", mid="b"))
@@ -1749,9 +1745,7 @@ def test_load_refused_when_declared_purge_overlaps_loaded_plugin(
     asyncio.run(scenario())
 
 
-def test_load_refused_for_plugin_under_an_earlier_declared_purge(
-    tmp_path, monkeypatch
-):
+def test_load_refused_for_plugin_under_an_earlier_declared_purge(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(tmp_path))
     _write_myplugins_tree(tmp_path)
     _write_package(tmp_path, "otherpkg", _BASIC_IMPL.format(name="otherplug"))
@@ -1769,30 +1763,30 @@ def test_load_refused_for_plugin_under_an_earlier_declared_purge(
         # otherplug's declared purge root, so dice is refused.
         assert bot.plugin_info("otherplug").state is PluginState.LOADED
         info = bot.plugin_info("dice")
-        assert info is not None and info.state is PluginState.FAILED
-        assert "otherplug" in info.error and "myplugins" in info.error
+        assert info is not None
+        assert info.state is PluginState.FAILED
+        assert "otherplug" in info.error
+        assert "myplugins" in info.error
 
     asyncio.run(scenario())
 
 
-def test_load_refused_for_module_inside_loaded_plugins_purge_set(
-    tmp_path, monkeypatch
-):
+def test_load_refused_for_module_inside_loaded_plugins_purge_set(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(tmp_path))
     _write_myplugins_tree(tmp_path)
     _drop_modules("myplugins")
 
     async def scenario():
-        bot, _api = wired_bot(
-            plugins=["myplugins.dice", "myplugins.dice.helpers"]
-        )
+        bot, _api = wired_bot(plugins=["myplugins.dice", "myplugins.dice.helpers"])
         await bot.load_config_plugins()
         # helpers lives under dice's purge root: loading it would
         # put its modules inside dice's reload purge set. Refused.
         assert bot.plugin_info("dice").state is PluginState.LOADED
         info = bot.plugin_info("helpersplug")
-        assert info is not None and info.state is PluginState.FAILED
-        assert "dice" in info.error and "myplugins.dice" in info.error
+        assert info is not None
+        assert info.state is PluginState.FAILED
+        assert "dice" in info.error
+        assert "myplugins.dice" in info.error
         assert not await bot.dispatch(msg("!helperscmd", mid="a"))
         assert await bot.dispatch(msg("!dicecount", mid="b"))
         assert replies(bot)[-1] == "dice 1 shared 1"
@@ -1814,7 +1808,8 @@ def test_prepare_plugin_refuses_overlapping_purge_roots(tmp_path, monkeypatch):
         with pytest.raises(PluginConflictError, match="dice"):
             bot._prepare_plugin(SimplePlugin("lateplug"), "myplugins.dice.helpers")
         info = bot.plugin_info("lateplug")
-        assert info is not None and info.state is PluginState.FAILED
+        assert info is not None
+        assert info.state is PluginState.FAILED
 
     asyncio.run(scenario())
 

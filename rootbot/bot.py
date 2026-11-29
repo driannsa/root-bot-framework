@@ -1173,9 +1173,7 @@ class Bot:
             await self._unload_plugin_locked(name)
 
     @staticmethod
-    def _purge_roots(
-        module: str | None, purge_modules: Iterable[str]
-    ) -> set[str]:
+    def _purge_roots(module: str | None, purge_modules: Iterable[str]) -> set[str]:
         """The purge roots one plugin owns: its configured module
         (nothing for an object-loaded plugin) plus each module its
         config entry declared in ``purge_modules``. A root covers
