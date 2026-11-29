@@ -69,6 +69,13 @@ it a plugin can:
   same signatures as the Bot's own registration methods;
 - send messages (`await ctx.send(container_id, text)`), through the
   bot's normal send path;
+- edit its own sent messages (`await ctx.edit(container_id,
+  message_id, text)`), scoped to the ids its own `send` calls
+  returned. The record of sent ids is bounded (the last 100 per
+  container) and in memory only: it does not persist across
+  restarts. Rapid successive edits to one message coalesce into a
+  single edit carrying the latest text;
+- use voice through `ctx.voice` (see Voice below);
 - read per-community settings (`ctx.settings(community_id)`);
 - keep private state in `ctx.storage`, a key-value namespace that
   belongs to this plugin alone. Storage is non-persistent: it lives
@@ -216,6 +223,74 @@ communities are unaffected. One exception: if the disabled plugin
 is the one providing `help`, the framework's own help answers in
 that community instead of the refusal, listing only the commands
 that run there.
+
+Disable reaches voice too: a disabled plugin cannot join voice in
+that community, its `ctx.edit` calls there are refused, and if it
+holds the community's voice connection when it is disabled, the
+connection is left.
+
+## Voice
+
+`ctx.voice` is a plugin's voice facade. It is bound to the plugin:
+connections are attributed to it, and unloading the plugin leaves
+every connection it owns. No player, session or transport object
+crosses the facade; a plugin sees plain values only.
+
+```python
+conn = await ctx.voice.join(community_id, channel_id)
+await conn.play_url(url)                 # returns once playing
+reason = await conn.wait_finished()      # FinishReason
+await conn.leave()
+```
+
+- **One connection per community, across all plugins.** A join by
+  another plugin, or by the owning plugin naming a different
+  channel, raises `VoiceBusyError`. The owning plugin rejoining
+  its own channel returns the existing connection.
+- **Typed errors.** Join and playback failures raise
+  `VoiceJoinError` / `VoicePlaybackError` (both `PluginError`);
+  no bare `RuntimeError` escapes a join or a playback start.
+- **Timeouts.** Join, `play_url` (until playback starts), `seek`
+  and `leave` are bounded by `BotConfig.plugin_voice_timeout`
+  (default 15 s) and raise `PluginTimeoutError` on expiry.
+  `wait_finished` is deliberately not bounded: a track is as long
+  as it is.
+- **`VoiceConnection` members:** `community_id`, `channel_id`,
+  `state` (a `PlaybackState`: IDLE, PLAYING, PAUSED), `position`
+  (seconds played), `volume` (0.0 to 2.0), `current_url`,
+  `dropped`, `connected`; `play_url(url, *, seek=0.0,
+  refresh=None)`, `pause()`, `resume()`, `stop()` (all three
+  idempotent), `seek(position)`, `set_volume(volume)` (ValueError
+  outside 0.0 to 2.0), `wait_finished()`, `members()`, `leave()`,
+  and `on_event(callback)`.
+- **URLs.** `play_url` accepts http and https URLs only (anything
+  else is a ValueError), and the ffmpeg invocation behind it
+  carries a protocol whitelist (file,http,https,tcp,tls,crypto).
+- **Drops are the connection's problem.** When the transport dies
+  mid-track, the connection reconnects (bounded attempts, backoff
+  on the bot's clock) and resumes at the position reached. The
+  optional `refresh` callback is asked for a fresh URL first,
+  because a resolved stream URL may have expired. Callbacks
+  registered with `on_event` receive `VoiceEvent` values
+  (DROPPED, RECONNECTED, GAVE_UP). Only when the reconnect gives
+  up does `wait_finished` return `FinishReason.DROPPED`;
+  the other reasons are ENDED, STOPPED and FAILED.
+- **The facade also answers presence:** `await
+  ctx.voice.members(community_id, channel_id)` lists a channel's
+  members, and `ctx.voice.connection(community_id)` returns the
+  plugin's live connection in a community, if any.
+
+One documented exception: the music plugin's pinned dashboard
+does not go through this facade or through `ctx.edit`. The
+dashboard adopts a message the bot sent in an earlier process
+(carrying its marker), which the in-memory `ctx.edit` record can
+never see, and pins it, which the context cannot do yet. A
+`ctx.pin(container_id, message_id) -> bool`, scoped like
+`ctx.edit` to the plugin's own sent messages, is proposed as a
+future additive member; until it is approved, the music plugin's
+dashboard keeps using the Bot-internal watcher path through a
+bundle the serve composition injects, and its behaviour is
+unchanged.
 
 ## Versioning
 
