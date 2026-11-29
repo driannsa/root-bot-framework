@@ -14,6 +14,7 @@ from rootbot.errors import (
     RateLimitError,
     RootBotError,
     TokenMissingError,
+    WaitTimeoutError,
 )
 from rootbot.models import (
     Channel,
@@ -58,6 +59,7 @@ __all__ = [
     "Track",
     "User",
     "VoiceMember",
+    "WaitTimeoutError",
     "load_config",
     "load_token",
 ]

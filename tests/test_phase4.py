@@ -465,3 +465,113 @@ def test_mass_mention_opt_in_via_config_and_per_call():
         assert "@everyone" not in replies(bot2)[-1]
 
     asyncio.run(scenario())
+
+
+# --- T4.5: wait_for and conversation flows ---
+
+
+def test_wait_for_match_and_non_match():
+    async def scenario():
+        bot, _api = wired_bot(clock=FakeClock())
+        task = asyncio.ensure_future(
+            bot.wait_for("on_message", lambda m: m.user_id == USER2)
+        )
+        await _pump()
+        await bot.dispatch(msg("hi", user=USER, mid="a"))
+        await _pump()
+        assert not task.done()  # non-match ignored
+        await bot.dispatch(msg("hello", user=USER2, mid="b"))
+        result = await task
+        assert result.content == "hello"
+        assert bot._waiters == []
+
+    asyncio.run(scenario())
+
+
+def test_wait_for_timeout_uses_the_clock():
+    async def scenario():
+        from rootbot.errors import WaitTimeoutError
+
+        clock = FakeClock()
+        bot, _api = wired_bot(clock=clock)
+        task = asyncio.ensure_future(bot.wait_for("on_message", timeout=30))
+        await _pump()
+        clock.advance(29)
+        await _pump()
+        assert not task.done()
+        clock.advance(2)
+        with pytest.raises(WaitTimeoutError):
+            await task
+        assert isinstance(task.exception(), TimeoutError)  # dual catch
+        assert bot._waiters == []  # no leaked waiter
+
+    asyncio.run(scenario())
+
+
+def test_wait_for_cancellation_cleans_up():
+    async def scenario():
+        bot, _api = wired_bot(clock=FakeClock())
+        task = asyncio.ensure_future(bot.wait_for("on_voice_join"))
+        await _pump()
+        assert len(bot._waiters) == 1
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert bot._waiters == []
+
+    asyncio.run(scenario())
+
+
+def test_wait_for_unknown_event_rejected():
+    async def scenario():
+        bot, _api = wired_bot()
+        with pytest.raises(ValueError, match="unknown event"):
+            await bot.wait_for("on_explosion")
+
+    asyncio.run(scenario())
+
+
+def test_ask_conversation_flow():
+    async def scenario():
+        bot, _api = wired_bot(clock=FakeClock())
+
+        @bot.command("survey")
+        async def survey(ctx):
+            answer = await ctx.ask("Your name?")
+            await ctx.reply(f"Hello {answer.content}")
+
+        task = asyncio.ensure_future(bot.dispatch(msg("!survey", mid="a")))
+        await _pump()
+        assert replies(bot) == ["Your name?"]
+        # A different author's message does not answer the question.
+        await bot.dispatch(msg("Mallory", user=USER2, mid="b"))
+        await _pump()
+        assert replies(bot) == ["Your name?"]
+        await bot.dispatch(msg("Ada", user=USER, mid="c"))
+        await task
+        assert replies(bot)[-1] == "Hello Ada"
+
+    asyncio.run(scenario())
+
+
+def test_ask_timeout_raises_wait_timeout():
+    async def scenario():
+        from rootbot.errors import WaitTimeoutError
+
+        clock = FakeClock()
+        bot, _api = wired_bot(clock=clock)
+        ctx_holder = []
+
+        @bot.command("survey")
+        async def survey(ctx):
+            ctx_holder.append(ctx)
+
+        await bot.dispatch(msg("!survey"))
+        ctx = ctx_holder[0]
+        task = asyncio.ensure_future(ctx.ask("Your name?", timeout=10))
+        await _pump()
+        clock.advance(11)
+        with pytest.raises(WaitTimeoutError):
+            await task
+
+    asyncio.run(scenario())

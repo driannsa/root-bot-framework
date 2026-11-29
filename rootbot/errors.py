@@ -9,6 +9,7 @@ __all__ = [
     "RateLimitError",
     "RootBotError",
     "TokenMissingError",
+    "WaitTimeoutError",
 ]
 
 
@@ -67,6 +68,17 @@ class ConversionError(RootBotError):
         super().__init__(message)
         self.value = value
         self.kind = kind
+
+
+class WaitTimeoutError(RootBotError, TimeoutError):
+    """``Bot.wait_for`` saw no matching event before its timeout.
+
+    Dual-parented on the builtin ``TimeoutError`` so existing
+    ``except TimeoutError`` code (and ``asyncio.timeout`` users)
+    catches it, while framework code can catch ``RootBotError``.
+    Internal audience: the message names the event and the timeout,
+    which is log material, not chat copy.
+    """
 
 
 class ConfigError(RootBotError):

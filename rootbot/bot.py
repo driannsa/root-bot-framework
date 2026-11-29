@@ -4,7 +4,7 @@ import signal
 import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
-from typing import Any, overload
+from typing import Any, cast, overload
 
 from rootbot.cache import EntityCache
 from rootbot.chat import ChatWatcher
@@ -12,7 +12,12 @@ from rootbot.client import RootApi
 from rootbot.clock import Clock, as_clock
 from rootbot.config import BotConfig, SecretStr
 from rootbot.converters import parse_bool, parse_duration, parse_float, parse_int
-from rootbot.errors import AuthError, ConfigError, ConversionError
+from rootbot.errors import (
+    AuthError,
+    ConfigError,
+    ConversionError,
+    WaitTimeoutError,
+)
 from rootbot.logging import get_logger, register_secret
 from rootbot.middleware import Middleware
 from rootbot.models import Channel, Community, Member, Message, User
@@ -33,6 +38,15 @@ EVENTS = (
 
 HandlerFn = Callable[["Context"], Awaitable[Any]]
 HookFn = Callable[["Context"], Awaitable[Any]]
+
+
+@dataclass
+class _Waiter:
+    """One pending ``Bot.wait_for`` call, resolved by ``Bot.emit``."""
+
+    event: str
+    check: Callable[..., bool] | None
+    future: asyncio.Future[Any]
 
 
 @dataclass(frozen=True)
@@ -100,6 +114,33 @@ class Context:
 
     async def reply(self, text: str) -> str | None:
         return await self.bot.say(self.container_id, text)
+
+    # The timeout runs on the bot's Clock (ADR-004), not on
+    # asyncio.timeout's real-time clock, so tests can advance it.
+    async def ask(
+        self,
+        prompt: str,
+        *,
+        timeout: float | None = 60.0,  # noqa: ASYNC109
+    ) -> Message:
+        """Ask a question and wait for the author's next message here.
+
+        Sends ``prompt`` as a reply, then waits (via
+        :meth:`Bot.wait_for`) for a message from the same author in
+        the same channel. Other authors' messages are ignored. Raises
+        :class:`rootbot.errors.WaitTimeoutError` after ``timeout``
+        seconds on the bot's clock (None waits forever).
+        """
+        await self.reply(prompt)
+
+        def _from_author(message: Message) -> bool:
+            return (
+                message.user_id == self.author_id
+                and message.container_id == self.container_id
+            )
+
+        result = await self.bot.wait_for("on_message", _from_author, timeout=timeout)
+        return cast(Message, result)
 
     async def send(self, container_id: str, text: str) -> str | None:
         return await self.bot.say(container_id, text)
@@ -218,6 +259,7 @@ class Bot:
         self._events: dict[str, list[Callable[..., Awaitable[Any]]]] = {
             name: [] for name in EVENTS
         }
+        self._waiters: list[_Waiter] = []
         self._before: list[HookFn] = []
         self._after: list[HookFn] = []
         self._cooldowns: dict[tuple[str, str], float] = {}
@@ -366,6 +408,66 @@ class Bot:
                 await handler(*args)
             except Exception as e:
                 log.info(f"serve: event error: {name}: {e!r}")
+        for waiter in list(self._waiters):
+            if waiter.event != name or waiter.future.done():
+                continue
+            try:
+                matched = waiter.check is None or bool(waiter.check(*args))
+            except Exception as e:
+                log.info(f"serve: wait_for check error: {name}: {e!r}")
+                continue
+            if matched:
+                result = args[0] if len(args) == 1 else (args if args else None)
+                waiter.future.set_result(result)
+
+    async def wait_for(
+        self,
+        event: str,
+        check: Callable[..., bool] | None = None,
+        timeout: float | None = None,  # noqa: ASYNC109 - Clock timeout, see ask()
+    ) -> Any:
+        """Wait for the next event matching ``check`` and return its payload.
+
+        ``event`` is one of the framework event names (``on_message``,
+        ``on_voice_join``, ...). ``check`` receives the same arguments
+        the event handlers receive and returns True for a match; the
+        default matches everything. The return value is the event's
+        single payload argument (a tuple for multi-argument events,
+        None for payload-free ones like ``on_ready``).
+
+        ``timeout`` is in seconds on the bot's Clock (ADR-004), so
+        tests advance a FakeClock instead of sleeping. A timeout
+        raises :class:`rootbot.errors.WaitTimeoutError`. Cancelling
+        the caller removes the waiter: no future is left behind for
+        ``emit`` to trip over, on either path.
+        """
+        if event not in self._events:
+            raise ValueError(f"unknown event: {event}")
+        future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+        waiter = _Waiter(event, check, future)
+        self._waiters.append(waiter)
+        try:
+            if timeout is None:
+                return await future
+            sleep_task = asyncio.ensure_future(self._clock_obj.sleep(timeout))
+            try:
+                done, _pending = await asyncio.wait(
+                    {future, sleep_task}, return_when=asyncio.FIRST_COMPLETED
+                )
+                if future in done:
+                    return future.result()
+                raise WaitTimeoutError(
+                    f"timed out after {timeout}s waiting for {event}"
+                )
+            finally:
+                sleep_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await sleep_task
+        finally:
+            if waiter in self._waiters:
+                self._waiters.remove(waiter)
+            if not future.done():
+                future.cancel()
 
     def help_text(self) -> str:
         unique = {cmd.name: cmd for cmd in self.commands.values()}
