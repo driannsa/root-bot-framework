@@ -10,12 +10,13 @@ sys.modules.setdefault("livekit", types.ModuleType("livekit"))
 sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from rootbot import wire
-from rootbot.bot import Bot
-from rootbot.cache import EntityCache
-from rootbot.client import RetryPolicy, RootApi
 from rootbot.config import BotConfig, load_config
 from rootbot.converters import convert, parse_duration, parse_int
+from rootbot.core import wire
+from rootbot.core.bot import Bot
+from rootbot.core.cache import EntityCache
+from rootbot.core.client import RetryPolicy, RootApi
+from rootbot.core.models import Member, Role, User
 from rootbot.errors import (
     APIError,
     AuthError,
@@ -26,7 +27,6 @@ from rootbot.errors import (
 )
 from rootbot.logging import RedactionFilter, redact, register_secret
 from rootbot.middleware import logging_middleware, rate_limit_middleware
-from rootbot.models import Member, Role, User
 from rootbot.testing import (
     FakeClock,
     FakeRootApi,
@@ -346,7 +346,7 @@ class _FakeResponse:
 
 
 def test_client_retries():
-    import rootbot.client as client_module
+    import rootbot.core.client as client_module
 
     body = wire.grpc_frame(b"payload")
     attempts = {"n": 0}
@@ -526,7 +526,7 @@ def test_fake_api_end_to_end():
 
     async def go():
         bot.communities, _src = bot.discover()
-        from rootbot.chat import ChatWatcher
+        from rootbot.core.chat import ChatWatcher
 
         bot.watcher = ChatWatcher(api, bot.container_map(), BOTID)
         bot.watcher.prime()

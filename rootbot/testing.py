@@ -1,7 +1,7 @@
 import asyncio
 from typing import Any
 
-from rootbot.models import Channel, Community, Message, Track, VoiceMember
+from rootbot.core.models import Channel, Community, Message, Track, VoiceMember
 
 __all__ = [
     "FakeClock",

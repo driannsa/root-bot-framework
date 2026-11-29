@@ -25,3 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New plugin errors: `PluginSetupError`, `PluginConflictError` (command/alias collisions fail the load, naming the command and both plugins), and `PluginTimeoutError` (setup/teardown bounded by the new `BotConfig.plugin_setup_timeout` / `plugin_teardown_timeout`).
 - Reload hardening: reload names resolve only against the configured plugin list; reload purges the plugin's own `sys.modules` package prefix before re-importing; a failed reload leaves the plugin unloaded and marked failed with the error, ready to retry; unloading or reloading a plugin with loaded dependents is refused with `PluginDependencyError` listing them.
 - Per-community plugin disable now also hides the plugin's commands from that community's help (commands, event handlers and middleware were already gated).
+
+### Changed
+
+- Internal layout restructured: the implementation now lives under `rootbot.core` (bot, client, wire, chat, cache, models) and `rootbot.voice` (session, player, fetch). The historical paths `rootbot.bot`, `rootbot.client`, `rootbot.cache`, `rootbot.models`, `rootbot.voiceio` and `rootbot.voice` remain importable as compatibility shims re-exporting the same surface, scheduled for removal at the next minor bump; `rootbot.wire`, `rootbot.chat` and `rootbot.urlfetch` moved without shims and are reachable only at their new paths. No public name or behaviour changed.

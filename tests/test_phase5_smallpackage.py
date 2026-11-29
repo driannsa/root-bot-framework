@@ -22,8 +22,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.modules.setdefault("livekit", types.ModuleType("livekit"))
 sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
 
-from rootbot.bot import Bot
 from rootbot.config import BotConfig
+from rootbot.core.bot import Bot
 from rootbot.errors import ConfigError, TooManyWaitersError
 from rootbot.testing import (
     FakeClock,
@@ -295,7 +295,7 @@ import threading
 from examples.musicbot import musicbot as bot_module
 from examples.musicbot.musicbot import ServeBot
 from rootbot.testing import FakePlayer
-from rootbot.voiceio import PlaybackState, live_processes
+from rootbot.voice.session import PlaybackState, live_processes
 
 CFG = {
     "community_id": CA,

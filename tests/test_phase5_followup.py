@@ -22,8 +22,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.modules.setdefault("livekit", types.ModuleType("livekit"))
 sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
 
-from rootbot.bot import Bot
 from rootbot.config import BotConfig
+from rootbot.core.bot import Bot
 from rootbot.errors import ConfigError
 from rootbot.testing import (
     FakeClock,
@@ -32,7 +32,7 @@ from rootbot.testing import (
     fake_community,
     fake_message,
 )
-from rootbot.voiceio import require_ffmpeg
+from rootbot.voice.session import require_ffmpeg
 
 CA = "aaaaaaaa-1111-4111-8111-111111111111"
 TA = "aaaaaaaa-5555-4555-8555-555555555555"
@@ -314,7 +314,7 @@ def test_bot_requires_satisfied_runs_the_handler():
 from examples.musicbot import musicbot as bot_module
 from examples.musicbot.musicbot import ServeBot
 from rootbot.testing import FakePlayer
-from rootbot.voiceio import live_processes
+from rootbot.voice.session import live_processes
 
 VA = "aaaaaaaa-3333-4333-8333-333333333333"
 CFG = {
@@ -632,9 +632,9 @@ def test_watchdog_leaves_playback_drops_to_the_loop():
 
 import logging
 
-from rootbot import wire
 from rootbot.config import dotenv_candidates, parse_dotenv
 from rootbot.converters import convert, parse_duration
+from rootbot.core import wire
 from rootbot.errors import ConversionError
 from rootbot.logging import RedactingFormatter, configure_logging
 from rootbot.music import Lavalink

@@ -30,8 +30,8 @@ sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
 
 from examples.musicbot import musicbot as bot_module
 from examples.musicbot.musicbot import ServeBot
-from rootbot.bot import Bot, Health
 from rootbot.config import BotConfig
+from rootbot.core.bot import Bot, Health
 from rootbot.testing import (
     FakeClock,
     FakePlayer,
@@ -40,7 +40,7 @@ from rootbot.testing import (
     fake_community,
     fake_message,
 )
-from rootbot.voiceio import live_processes
+from rootbot.voice.session import live_processes
 
 CA = "aaaaaaaa-1111-4111-8111-111111111111"
 TA = "aaaaaaaa-5555-4555-8555-555555555555"

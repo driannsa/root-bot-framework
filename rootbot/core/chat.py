@@ -1,8 +1,8 @@
 from dataclasses import replace
 from typing import Any
 
-from rootbot.client import RootApi
-from rootbot.models import Message
+from rootbot.core.client import RootApi
+from rootbot.core.models import Message
 
 
 def _as_message(

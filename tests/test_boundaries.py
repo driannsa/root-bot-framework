@@ -37,7 +37,21 @@ PUBLIC_MODULES = [
     "rootbot.voice",
     "rootbot.voiceio",
 ]
-PRIVATE_MODULES = {"rootbot.wire", "rootbot.chat"}
+PRIVATE_MODULES = {"rootbot.core.wire", "rootbot.core.chat", "rootbot.voice.fetch"}
+
+# The restructure grouped the implementation under rootbot.core/ and
+# rootbot.voice/; the historical flat paths remain as compatibility
+# shims exposing the same __all__. Examples may use either spelling of
+# a public module, so the scan canonicalises the new spellings to the
+# public entries above.
+MODULE_ALIASES = {
+    "rootbot.core.bot": "rootbot.bot",
+    "rootbot.core.cache": "rootbot.cache",
+    "rootbot.core.client": "rootbot.client",
+    "rootbot.core.models": "rootbot.models",
+    "rootbot.voice.player": "rootbot.voice",
+    "rootbot.voice.session": "rootbot.voiceio",
+}
 
 
 def _public_all(module_name):
@@ -54,13 +68,15 @@ def test_examples_use_only_public_api():
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     if alias.name.startswith("rootbot"):
-                        base = alias.name.split(".")
-                        module_name = ".".join(base[:2])
-                        if module_name in PRIVATE_MODULES:
+                        if alias.name in PRIVATE_MODULES:
                             problems.append(
                                 f"{path}:{node.lineno} imports private {alias.name}"
                             )
-                        elif module_name not in public:
+                            continue
+                        module_name = MODULE_ALIASES.get(
+                            alias.name, ".".join(alias.name.split(".")[:2])
+                        )
+                        if module_name not in public:
                             problems.append(
                                 f"{path}:{node.lineno} imports non-public {alias.name}"
                             )
@@ -71,22 +87,26 @@ def test_examples_use_only_public_api():
                     problems.append(
                         f"{path}:{node.lineno} imports private {node.module}"
                     )
-                elif node.module not in public:
-                    problems.append(
-                        f"{path}:{node.lineno} imports non-public {node.module}"
-                    )
                 else:
-                    for alias in node.names:
-                        if alias.name not in public[node.module]:
-                            problems.append(
-                                f"{path}:{node.lineno} imports {alias.name} "
-                                f"which is not in {node.module}.__all__"
-                            )
+                    canonical = MODULE_ALIASES.get(node.module, node.module)
+                    if canonical not in public:
+                        problems.append(
+                            f"{path}:{node.lineno} imports non-public {node.module}"
+                        )
+                    else:
+                        for alias in node.names:
+                            if alias.name not in public[canonical]:
+                                problems.append(
+                                    f"{path}:{node.lineno} imports {alias.name} "
+                                    f"which is not in {node.module}.__all__"
+                                )
     assert not problems, "\n".join(problems)
 
 
 def test_bot_core_does_not_import_wire():
-    tree = ast.parse((REPO_ROOT / "rootbot" / "bot.py").read_text(encoding="utf-8"))
+    tree = ast.parse(
+        (REPO_ROOT / "rootbot" / "core" / "bot.py").read_text(encoding="utf-8")
+    )
     offenders = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -99,7 +119,7 @@ def test_bot_core_does_not_import_wire():
             and "wire" in node.module.split(".")
         ):
             offenders.append(node.module)
-    assert not offenders, f"rootbot/bot.py imports wire directly: {offenders}"
+    assert not offenders, f"rootbot/core/bot.py imports wire directly: {offenders}"
 
 
 def current_surface():

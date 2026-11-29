@@ -11,8 +11,8 @@ from typing import Any
 
 from livekit import rtc
 
-from rootbot.urlfetch import FetchPipe, FetchPolicy, UrlFetch
-from rootbot.voiceio import (
+from rootbot.voice.fetch import FetchPipe, FetchPolicy, UrlFetch
+from rootbot.voice.session import (
     ChunkedStreamSource,
     OwnedProcess,
     require_ffmpeg,
@@ -28,7 +28,7 @@ SAMPLES_PER_FRAME = SAMPLE_RATE * FRAME_MS // 1000
 
 # ffmpeg only ever reads the pipe the framework feeds it (Std §4):
 # playback bytes arrive through the validating fetcher
-# (rootbot.urlfetch) or a provider subprocess, never by handing
+# (rootbot.voice.fetch) or a provider subprocess, never by handing
 # ffmpeg a URL, so no ffmpeg-side redirect follow or DNS lookup
 # can leave the checked path. The probe size bounds how much of
 # the stream ffmpeg buffers while detecting the format.
@@ -217,7 +217,7 @@ class Player:
         """Fetch a URL through the validating fetcher, piped to ffmpeg.
 
         The URL is resolved, validated and pinned by
-        :mod:`rootbot.urlfetch`; ffmpeg receives only the fetched
+        :mod:`rootbot.voice.fetch`; ffmpeg receives only the fetched
         bytes (see :func:`pipe_to_pcm_args`), so it never performs
         a DNS lookup or follows a redirect itself. The conversion
         process is handed to :meth:`play_process` like any other
@@ -271,3 +271,16 @@ class Player:
         await self.room.disconnect()
         self.connected = False
         self.dropped = False
+
+
+# Compatibility: this module moved from rootbot.voice to
+# rootbot.voice.player in the restructure; the rootbot.voice package
+# re-exports its surface as a shim until the next minor bump. Public
+# classes keep their historical __module__ so introspection
+# (including the public API snapshot), reprs and pickling through the
+# old path are unchanged.
+for _name in __all__:
+    _obj = globals()[_name]
+    if isinstance(_obj, type) and _obj.__module__ == __name__:
+        _obj.__module__ = "rootbot.voice"
+del _name, _obj

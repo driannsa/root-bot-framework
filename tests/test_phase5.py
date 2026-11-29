@@ -8,10 +8,10 @@ Lavalink.
 
 The livekit stub: other suites stub ``livekit`` with a bare module.
 This file upgrades that stub's ``rtc`` module with the handful of
-classes ``rootbot.voice.Player`` touches, so a real Player can be
-constructed and driven in tests. Mutating the shared stub module
-works regardless of import order, because ``rootbot.voice`` binds
-the same module object.
+classes ``rootbot.voice.player.Player`` touches, so a real Player
+can be constructed and driven in tests. Mutating the shared stub
+module works regardless of import order, because
+``rootbot.voice.player`` binds the same module object.
 """
 
 import asyncio
@@ -128,8 +128,8 @@ from rootbot.errors import (
     VoicePlaybackError,
 )
 from rootbot.music import Lavalink
-from rootbot.voice import Player
-from rootbot.voiceio import (
+from rootbot.voice.player import Player
+from rootbot.voice.session import (
     AudioSource,
     ChunkedStreamSource,
     OwnedProcess,
@@ -526,7 +526,7 @@ def test_fake_player_fail_connect():
 
 
 def test_fake_track_provider_behaviour():
-    from rootbot.models import Track
+    from rootbot.core.models import Track
     from rootbot.testing import FakeTrackProvider
 
     song = Track(title="Song", url="https://example.com/song", duration=1000)

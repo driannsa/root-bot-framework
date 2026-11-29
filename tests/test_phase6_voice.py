@@ -21,8 +21,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.modules.setdefault("livekit", types.ModuleType("livekit"))
 sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
 
-from rootbot.bot import Bot
 from rootbot.config import BotConfig
+from rootbot.core.bot import Bot
 from rootbot.errors import (
     PluginError,
     PluginTimeoutError,
@@ -33,9 +33,9 @@ from rootbot.errors import (
 )
 from rootbot.settings import CommunitySettings
 from rootbot.testing import FakeClock, FakePlayer, FakeRootApi, fake_voice_member
-from rootbot.urlfetch import FetchPipe, FetchPolicy, UrlFetch
-from rootbot.voice import pipe_to_pcm_args
-from rootbot.voiceio import FinishReason, PlaybackState, VoiceEvent
+from rootbot.voice.fetch import FetchPipe, FetchPolicy, UrlFetch
+from rootbot.voice.player import pipe_to_pcm_args
+from rootbot.voice.session import FinishReason, PlaybackState, VoiceEvent
 
 CA = "aaaaaaaa-1111-4111-8111-111111111111"
 VA = "aaaaaaaa-3333-4333-8333-333333333333"

@@ -22,8 +22,8 @@ sys.modules.setdefault("livekit", types.ModuleType("livekit"))
 sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
 
 from rootbot import PLUGIN_API_VERSION
-from rootbot.bot import Bot
 from rootbot.config import BotConfig
+from rootbot.core.bot import Bot
 from rootbot.errors import (
     ConfigError,
     PluginConflictError,
