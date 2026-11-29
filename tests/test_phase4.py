@@ -684,3 +684,74 @@ def test_bot_with_settings_file_persists_across_instances(tmp_path):
         assert bot2.effective_prefix(CA) == "?"
 
     asyncio.run(scenario())
+
+
+# --- T4.7: built-in owner commands ---
+
+
+def test_owner_commands_registered_only_with_owner():
+    bot, _api = wired_bot(owner_id=OWNER)
+    bot._ensure_owner_commands()
+    assert "status" in bot.commands
+    assert "shutdown" in bot.commands
+    assert bot.commands["status"].owner_only
+    assert "reload" not in bot.commands  # Phase 6: needs the plugin system
+
+    bot2, _api2 = wired_bot()
+    bot2._ensure_owner_commands()
+    assert "status" not in bot2.commands
+    assert "shutdown" not in bot2.commands
+
+
+def test_owner_status_refused_for_non_owner_and_replies_for_owner():
+    async def scenario():
+        bot, _api = wired_bot(owner_id=OWNER)
+        bot._ensure_owner_commands()
+        assert not await bot.dispatch(msg("!status", user=USER, mid="a"))
+        assert replies(bot) == []  # owner gate refuses silently
+        assert await bot.dispatch(msg("!status", user=OWNER, mid="b"))
+        text = replies(bot)[-1]
+        assert "rootbot 0.2.0" in text
+        assert "uptime: not started" in text
+        assert "communities: 2" in text
+        assert "commands:" in text
+
+    asyncio.run(scenario())
+
+
+def test_owner_status_uptime_uses_clock():
+    async def scenario():
+        clock = FakeClock()
+        bot, _api = wired_bot(clock=clock, owner_id=OWNER)
+        bot._ensure_owner_commands()
+        bot._started_at = clock.monotonic()
+        clock.advance(125)
+        await bot.dispatch(msg("!status", user=OWNER))
+        assert "uptime: 125s" in replies(bot)[-1]
+
+    asyncio.run(scenario())
+
+
+def test_owner_shutdown_triggers_stop_path():
+    async def scenario():
+        bot, _api = wired_bot(owner_id=OWNER)
+        bot._ensure_owner_commands()
+        assert not await bot.dispatch(msg("!shutdown", user=USER, mid="a"))
+        assert not bot._stop_requested
+        assert await bot.dispatch(msg("!shutdown", user=OWNER, mid="b"))
+        assert replies(bot) == ["Shutting down."]
+        assert bot._stop_requested
+        assert not bot.running
+
+    asyncio.run(scenario())
+
+
+def test_owner_commands_do_not_override_user_commands():
+    bot, _api = wired_bot(owner_id=OWNER)
+
+    @bot.command("status", brief="Mine")
+    async def my_status(ctx):
+        pass
+
+    bot._ensure_owner_commands()
+    assert bot.commands["status"].brief == "Mine"

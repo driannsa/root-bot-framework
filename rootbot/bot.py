@@ -285,6 +285,7 @@ class Bot:
         )
         self.cache = EntityCache()
         self.running = False
+        self._started_at: float | None = None
         self._stop_requested = False
         self._stopping: asyncio.Event | None = None
         self._signal_loop: asyncio.AbstractEventLoop | None = None
@@ -503,6 +504,60 @@ class Bot:
             await ctx.reply(self.help_text(ctx.community_id))
 
         self._register_command("help", _help, "Show this help", "", 0.0, (), False)
+
+    def _status_text(self) -> str:
+        from rootbot import __version__
+
+        health = self.health()
+        lines = [f"rootbot {__version__}"]
+        if self._started_at is not None:
+            lines.append(f"uptime: {int(self._now() - self._started_at)}s")
+        else:
+            lines.append("uptime: not started")
+        age = health.last_poll_age
+        age_text = f"{age:.0f}s ago" if age is not None else "never"
+        state = "ok" if health.healthy else "degraded"
+        lines.append(f"health: {state} (last poll {age_text})")
+        channels = sum(
+            len(info.get("channels", [])) for info in self.communities.values()
+        )
+        lines.append(f"communities: {len(self.communities)} ({channels} channels)")
+        unique = {cmd.name for cmd in self.commands.values()}
+        lines.append(f"commands: {len(unique)}")
+        return "\n".join(lines)
+
+    def _ensure_owner_commands(self) -> None:
+        """Register the built-in owner commands (``status``, ``shutdown``).
+
+        Only when an owner is configured: without one the owner_only
+        gate would refuse everyone, so the commands would be dead
+        weight in help. Both run through the normal dispatch path, so
+        the owner_only gate is the check, exactly like a user command
+        registered with ``owner_only=True``.
+
+        ``reload`` is deliberately absent: it reloads plugins, the
+        plugin system lands in Phase 6, and a stub that pretends to
+        reload would be worse than not offering the command.
+        """
+        if not self.config.owner_id:
+            return
+        if "status" not in self.commands:
+
+            async def _status(ctx: Context) -> None:
+                await ctx.reply(self._status_text())
+
+            self._register_command(
+                "status", _status, "Show bot status", "", 0.0, (), True
+            )
+        if "shutdown" not in self.commands:
+
+            async def _shutdown(ctx: Context) -> None:
+                await ctx.reply("Shutting down.")
+                self.stop()
+
+            self._register_command(
+                "shutdown", _shutdown, "Shut the bot down", "", 0.0, (), True
+            )
 
     def get_self(self) -> tuple[str | None, str | None]:
         with contextlib.suppress(Exception):
@@ -963,6 +1018,7 @@ class Bot:
 
     async def start(self) -> None:
         self._ensure_help()
+        self._ensure_owner_commands()
         if self._api is None:
             token = self._token or self.config.token
             if not token:
@@ -995,6 +1051,7 @@ class Bot:
                 )
         await self.emit("on_ready", self)
         self.running = True
+        self._started_at = self._now()
         self._stop_requested = False
         self._stopping = asyncio.Event()
         self._last_poll_at = None
