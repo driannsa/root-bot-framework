@@ -5,7 +5,7 @@ from typing import Any
 
 from rootbot.errors import ConfigError, TokenMissingError
 
-__all__ = ["BotConfig", "load_config", "load_token"]
+__all__ = ["BotConfig", "SecretStr", "load_config", "load_token"]
 
 TOKEN_HINT = (
     "ROOT_TOKEN is not set: put it in the environment or in a .env file "
@@ -13,9 +13,46 @@ TOKEN_HINT = (
 )
 
 
+class SecretStr:
+    """A secret string whose repr/str are always masked (plan T2.2).
+
+    The raw value is only available through :meth:`reveal`. Equality
+    against a plain string (or another SecretStr) compares the raw
+    values, so existing checks like ``cfg.token == "abc"`` keep working
+    without ever printing the secret.
+    """
+
+    __slots__ = ("_value",)
+
+    def __init__(self, value: str) -> None:
+        self._value = value
+
+    def reveal(self) -> str:
+        return self._value
+
+    def __repr__(self) -> str:
+        return "SecretStr('***')"
+
+    __str__ = __repr__
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, SecretStr):
+            return self._value == other._value
+        if isinstance(other, str):
+            return self._value == other
+        return NotImplemented
+
+    def __hash__(self) -> int:
+        return hash(self._value)
+
+
+def _type_name(value: object) -> str:
+    return type(value).__name__
+
+
 @dataclass
 class BotConfig:
-    token: str | None = None
+    token: SecretStr | None = None
     prefix: str = "!"
     community_id: str | None = None
     container_id: str | None = None
@@ -29,15 +66,55 @@ class BotConfig:
     cooldown_reply: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        # Accept a plain string for convenience; store only the wrapper.
+        raw: object = self.token
+        if isinstance(raw, str):
+            self.token = SecretStr(raw)
+
     def validate(self) -> None:
+        token_value: object = self.token
+        if token_value is not None and not isinstance(token_value, SecretStr):
+            raise ConfigError(f"token must be a string, got {_type_name(token_value)}")
         if not isinstance(self.prefix, str) or not self.prefix:
             raise ConfigError("prefix must be a non-empty string")
+        for key in (
+            "community_id",
+            "container_id",
+            "owner_id",
+            "error_reply",
+            "cooldown_reply",
+        ):
+            value = getattr(self, key)
+            if value is not None and not isinstance(value, str):
+                raise ConfigError(
+                    f"{key} must be a string or None, got {_type_name(value)}"
+                )
+        if not isinstance(self.communities, list):
+            raise ConfigError(
+                f"communities must be a list, got {_type_name(self.communities)}"
+            )
+        for key in ("poll_seconds", "rescan_seconds"):
+            value = getattr(self, key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ConfigError(f"{key} must be a number, got {_type_name(value)}")
         if self.poll_seconds <= 0:
             raise ConfigError("poll_seconds must be positive")
         if self.rescan_seconds < 0:
             raise ConfigError("rescan_seconds must not be negative")
+        if isinstance(self.message_limit, bool) or not isinstance(
+            self.message_limit, int
+        ):
+            raise ConfigError(
+                f"message_limit must be an integer, "
+                f"got {_type_name(self.message_limit)}"
+            )
         if self.message_limit < 100:
             raise ConfigError("message_limit must be at least 100")
+        if not isinstance(self.auto_help, bool):
+            raise ConfigError(
+                f"auto_help must be a boolean, got {_type_name(self.auto_help)}"
+            )
 
 
 def parse_dotenv(path: str | None) -> dict[str, str]:
@@ -77,15 +154,20 @@ def load_token(env_file: str | None = None) -> str:
 
 def load_config(env_file: str | None = None, json_file: str | None = None) -> BotConfig:
     cfg = BotConfig()
-    cfg.token = load_token(env_file)
+    cfg.token = SecretStr(load_token(env_file))
     if os.environ.get("ROOTBOT_OWNER_ID"):
         cfg.owner_id = os.environ["ROOTBOT_OWNER_ID"]
-    data = {}
+    data: dict[str, Any] = {}
     if json_file:
         if not os.path.exists(json_file):
             raise ConfigError(f"config file not found: {json_file}")
         with open(json_file) as fh:
             data = json.load(fh)
+        if not isinstance(data, dict):
+            raise ConfigError(
+                f"config file {json_file} must contain a JSON object, "
+                f"got {_type_name(data)}"
+            )
     known = {
         "prefix",
         "community_id",
