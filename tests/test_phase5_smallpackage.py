@@ -447,3 +447,220 @@ def test_watchdog_quiet_between_tracks():
         assert len(bot.queue) == 1
 
     asyncio.run(scenario())
+
+
+# --- Item 2: rapid commands keep the queue correct --------------------
+
+
+class BlockingPlayer(FakePlayer):
+    """play_process blocks until stop_current releases it, the way
+    killing the real process ends the wait. Each call blocks on a
+    fresh event, so consecutive tracks block independently."""
+
+    def __init__(self):
+        super().__init__()
+        self.block = None
+        self.stop_calls = 0
+
+    async def play_process(self, proc):
+        self.proc = proc
+        self.played.append(proc)
+        self.block = asyncio.Event()
+        await self.block.wait()
+        self.last_elapsed = 100.0
+
+    def stop_current(self):
+        self.stop_calls += 1
+        super().stop_current()
+        if self.block is not None:
+            self.block.set()
+
+
+class ManualPlayer(FakePlayer):
+    """play_process blocks until the test releases that call;
+    stop_current only records. Used to land both !skip commands
+    while the same track is still current, deterministically: the
+    commands' ordering, not process teardown timing, is what the
+    double-skip test pins."""
+
+    def __init__(self):
+        super().__init__()
+        self.blocks = []
+        self.stop_calls = 0
+
+    async def play_process(self, proc):
+        self.proc = proc
+        self.played.append(proc)
+        event = asyncio.Event()
+        self.blocks.append(event)
+        await event.wait()
+        self.last_elapsed = 0.0
+
+    def stop_current(self):
+        self.stop_calls += 1
+        super().stop_current()
+
+
+async def _until(predicate, budget=200):
+    for _ in range(budget):
+        await _pump(5)
+        if predicate():
+            return True
+    return predicate()
+
+
+async def _cancel_playback(bot):
+    if bot.play_task is not None:
+        bot.play_task.cancel()
+        await asyncio.gather(bot.play_task, return_exceptions=True)
+
+
+def test_skip_twice_in_succession_advances_once():
+    async def scenario():
+        bot = make_serve_bot()
+        bot.schedule_idle_leave = lambda: None
+        bot.api.presence[(CA, VA)] = [USER_A]
+        player = ManualPlayer()
+        player.connected = True
+        bot.player = player
+        bot.voice_container = VA
+        bot.voice_community = CA
+        items = [
+            bot.make_item(serve_track(vid, title), MSG)
+            for vid, title in (("vA", "Song A"), ("vB", "Song B"), ("vC", "Song C"))
+        ]
+        bot.queue = list(items)
+        bot.play_task = asyncio.ensure_future(bot.playback_loop())
+        try:
+            # Track A is current, parked inside play_process.
+            assert await _until(
+                lambda: bot.current is items[0] and len(player.blocks) == 1
+            )
+            # Two !skip commands land while A is still the current
+            # track (the poll loop dispatches them as separate tasks).
+            await asyncio.gather(
+                bot.handle(_serve_msg("!skip", "s1")),
+                bot.handle(_serve_msg("!skip", "s2")),
+            )
+            assert player.stop_calls == 2
+            # A's process ends now: the loop consumes `interrupted`
+            # once and advances exactly one track — B is not also
+            # consumed by the second skip.
+            player.blocks[0].set()
+            assert await _until(
+                lambda: bot.current is items[1] and len(player.blocks) == 2
+            )
+            assert bot.queue == [items[2]]
+            assert live_processes() == []
+        finally:
+            await _cancel_playback(bot)
+
+    asyncio.run(scenario())
+
+
+def test_skip_on_empty_queue_is_a_no_op():
+    async def scenario():
+        bot = make_serve_bot()
+        bot.schedule_idle_leave = lambda: None
+        # Nothing playing, nothing queued.
+        await bot.handle(_serve_msg("!skip", "s1"))
+        assert bot.queue == []
+        assert bot.current is None
+        # Queued but not started: skip must not eat the queue.
+        item = bot.make_item(serve_track("v1"), MSG)
+        bot.queue = [item]
+        await bot.handle(_serve_msg("!skip", "s2"))
+        assert bot.queue == [item]
+        assert bot.current is None
+        texts = [text for _cid, text in bot.watcher.sent]
+        assert texts == ["Nothing is playing."] * 2
+
+    asyncio.run(scenario())
+
+
+def test_play_then_stop_immediately_leaves_nothing_playing():
+    async def scenario():
+        bot = make_serve_bot()
+        bot.schedule_idle_leave = lambda: None
+        bot.api.presence[(CA, VA)] = [USER_A]
+        created, orig_player = install_players([BlockingPlayer])
+        orig_open = bot_module.open_stream
+        orig_resolve = bot_module.lavalink_resolve
+        gate = threading.Event()
+
+        def slow_resolve(query):
+            gate.wait(timeout=10)
+            return "track", [serve_track("v1", "First Song")]
+
+        bot_module.open_stream = lambda player, url, seek=0: (url, seek)
+        bot_module.lavalink_resolve = slow_resolve
+        try:
+            play_task = asyncio.ensure_future(
+                bot.handle(_serve_msg("!play https://www.youtube.com/watch?v=v1", "p1"))
+            )
+            await _pump(10)
+            # The play is still resolving when the stop is issued.
+            stop_task = asyncio.ensure_future(bot.handle(_serve_msg("!stop", "p2")))
+            await _pump(10)
+            gate.set()
+            await asyncio.gather(play_task, stop_task)
+            await _until(lambda: bot.play_task is None)
+            # Whichever way the two commands interleaved, the stop
+            # is the last word: nothing is playing, nobody is left
+            # sitting in voice with a resurrected track.
+            assert bot.current is None
+            assert bot.queue == []
+            assert bot.play_task is None
+            assert bot.player is None
+            assert live_processes() == []
+        finally:
+            gate.set()
+            bot_module.open_stream = orig_open
+            bot_module.lavalink_resolve = orig_resolve
+            bot_module.Player = orig_player
+            await _cancel_playback(bot)
+
+    asyncio.run(scenario())
+
+
+def test_play_during_active_search_pick_keeps_both():
+    async def scenario():
+        bot = make_serve_bot()
+        bot.schedule_idle_leave = lambda: None
+        bot.api.presence[(CA, VA)] = [USER_A]
+        created, orig_player = install_players([BlockingPlayer])
+        orig_open = bot_module.open_stream
+        orig_search = bot_module.lavalink_search
+        orig_resolve = bot_module.lavalink_resolve
+        results = [serve_track(f"s{i}", f"Search {i}") for i in range(3)]
+        bot_module.open_stream = lambda player, url, seek=0: (url, seek)
+        bot_module.lavalink_search = lambda query, limit=5: results
+        bot_module.lavalink_resolve = lambda query: (
+            "track",
+            [serve_track("vd", "Direct Song")],
+        )
+        try:
+            # A search offers a pick; before the user answers, they
+            # play a direct URL; then they answer the pick.
+            await bot.handle(_serve_msg("!play some terms", "q1"))
+            assert (USER_A, TA) in bot.picks
+            await bot.handle(
+                _serve_msg("!play https://www.youtube.com/watch?v=vd", "q2")
+            )
+            assert await _until(lambda: bot.current is not None)
+            await bot.handle(_serve_msg("1", "q3"))
+            assert (USER_A, TA) not in bot.picks
+            # The direct track is playing; the picked track queued
+            # behind it, in issue order. Nothing was lost or
+            # double-queued.
+            assert bot.current["title"] == "Direct Song"
+            assert [item["title"] for item in bot.queue] == ["Search 0"]
+            assert live_processes() == []
+        finally:
+            bot_module.open_stream = orig_open
+            bot_module.lavalink_search = orig_search
+            bot_module.lavalink_resolve = orig_resolve
+            bot_module.Player = orig_player
+            await _cancel_playback(bot)
+
+    asyncio.run(scenario())
