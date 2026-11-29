@@ -3,6 +3,7 @@ import re
 import sys
 
 __all__ = [
+    "RedactingFormatter",
     "RedactionFilter",
     "configure_logging",
     "get_logger",
@@ -43,9 +44,25 @@ class RedactionFilter(logging.Filter):
         return True
 
 
+class RedactingFormatter(logging.Formatter):
+    """Redacts secrets from the FINAL formatted log text (T3.8).
+
+    A filter runs before formatting, when ``record.exc_text`` is
+    usually still None — so a traceback rendered later by the
+    formatter would bypass filter-only redaction. Formatting first
+    and redacting the finished string covers the message, the
+    interpolated args, and the traceback (including chained
+    exceptions) in one pass. Used together with RedactionFilter as
+    defence in depth.
+    """
+
+    def format(self, record: logging.LogRecord) -> str:
+        return redact(super().format(record))
+
+
 def _plain_handler() -> logging.Handler:
     handler = logging.StreamHandler(sys.stdout)
-    handler.setFormatter(logging.Formatter("%(message)s"))
+    handler.setFormatter(RedactingFormatter("%(message)s"))
     handler.addFilter(RedactionFilter())
     return handler
 
@@ -57,7 +74,7 @@ def configure_logging(level: int = logging.INFO, fmt: str | None = None) -> None
         logger.setLevel(level)
         if fmt is not None:
             for handler in logger.handlers:
-                handler.setFormatter(logging.Formatter(fmt))
+                handler.setFormatter(RedactingFormatter(fmt))
     _configured = True
 
 
