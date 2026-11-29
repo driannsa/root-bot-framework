@@ -5,6 +5,10 @@ __all__ = [
     "ConversionError",
     "NetworkError",
     "NotFoundError",
+    "PluginDependencyError",
+    "PluginError",
+    "PluginNotLoadedError",
+    "PluginVersionError",
     "ProtocolError",
     "RateLimitError",
     "RootBotError",
@@ -94,6 +98,28 @@ class TooManyWaitersError(RootBotError):
     """
 
     user_facing = True
+
+
+class PluginError(RootBotError):
+    """A plugin could not be loaded, unloaded or reloaded (Std §4).
+
+    Internal audience: the message names the plugin and the cause,
+    which is operator material (the owner-only ``reload`` command
+    shows it to the owner), not end-user chat copy.
+    """
+
+
+class PluginDependencyError(PluginError):
+    """A plugin's declared dependencies are missing or cyclic."""
+
+
+class PluginVersionError(PluginError):
+    """A plugin's framework version range excludes this framework,
+    or a version string or range is malformed."""
+
+
+class PluginNotLoadedError(PluginError):
+    """An unload or reload named a plugin that is not loaded."""
 
 
 class ConfigError(RootBotError):
