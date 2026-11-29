@@ -1,4 +1,5 @@
 import ast
+import enum
 import importlib
 import inspect
 import json
@@ -105,8 +106,20 @@ def current_surface():
         entries = {}
         for name in sorted(getattr(module, "__all__", [])):
             obj = getattr(module, name)
+            if isinstance(obj, type) and issubclass(obj, enum.Enum):
+                # An Enum class's call signature is the enum functional
+                # API, whose rendering differs between Python 3.11 and
+                # 3.12+ (that difference failed CI run #16's 3.11 leg).
+                # Snapshot the member names instead: stable across
+                # versions, and still catches member changes.
+                members = ",".join(obj.__members__)
+                entries[name] = f"{name}(enum: {members})"
+                continue
             try:
-                entries[name] = f"{name}{inspect.signature(obj)}"
+                # eval_str resolves string annotations to real objects,
+                # whose reprs render identically on every supported
+                # Python (a bare Popen[bytes] annotation did not).
+                entries[name] = f"{name}{inspect.signature(obj, eval_str=True)}"
             except (TypeError, ValueError):
                 entries[name] = name
         surface[module_name] = entries
