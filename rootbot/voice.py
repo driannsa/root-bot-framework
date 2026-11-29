@@ -18,12 +18,34 @@ from rootbot.voiceio import (
     spawn_process,
 )
 
-__all__ = ["Player", "scale_pcm"]
+__all__ = ["Player", "scale_pcm", "url_to_pcm_args"]
 
 SAMPLE_RATE = 48000
 CHANNELS = 1
 FRAME_MS = 20
 SAMPLES_PER_FRAME = SAMPLE_RATE * FRAME_MS // 1000
+
+# The only protocols ffmpeg may open a playback URL with (Std §4):
+# the local file scheme plus the network schemes a stream URL
+# legitimately needs. Anything else (data:, concat:, subfile:,
+# gopher:, ...) is refused by ffmpeg itself, so a URL handed to
+# play_url can never become a local-file or protocol-smuggling
+# read on the host.
+FFMPEG_PROTOCOL_WHITELIST = "file,http,https,tcp,tls,crypto"
+
+
+def url_to_pcm_args(url: str, seek: float = 0) -> list[str]:
+    """The ffmpeg command converting a URL to PCM on stdout.
+
+    The protocol whitelist is always passed: it is what makes
+    handing ffmpeg an arbitrary http(s) URL safe. The seek (when
+    positive) is an output seek, mirroring :meth:`Player.to_pcm`.
+    """
+    args = ["ffmpeg", "-protocol_whitelist", FFMPEG_PROTOCOL_WHITELIST, "-i", url]
+    if seek and seek > 0:
+        args += ["-ss", f"{seek:.2f}"]
+    args += ["-f", "s16le", "-ar", str(SAMPLE_RATE), "-ac", str(CHANNELS), "pipe:1"]
+    return args
 
 
 def scale_pcm(data: bytes, gain: float) -> bytes:
@@ -178,6 +200,22 @@ class Player:
             args,
             name="ffmpeg",
             stdin=source_stdout,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+
+    def stream_url(self, url: str, seek: float = 0) -> OwnedProcess:
+        """Open a URL directly with ffmpeg (protocol-whitelisted).
+
+        The conversion process is returned unowned by the feed
+        slot: it is the playback process itself, handed to
+        :meth:`play_process`, which reaps it; ``stop_current``
+        stops it through ``self.proc`` like any other playback.
+        """
+        require_ffmpeg()
+        return spawn_process(
+            url_to_pcm_args(url, seek=seek),
+            name="ffmpeg",
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         )

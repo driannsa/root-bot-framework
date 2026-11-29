@@ -204,6 +204,7 @@ class FakePlayer:
         self.paused = False
         self.last_elapsed = 0.0
         self.played: list[Any] = []
+        self.streamed: list[tuple[str, float]] = []
         self.proc: Any = None
         self.feed: Any = None
         self.fail_connect = fail_connect
@@ -239,6 +240,10 @@ class FakePlayer:
     async def play_process(self, proc: Any) -> None:
         self.proc = proc
         self.played.append(proc)
+
+    def stream_url(self, url: str, seek: float = 0) -> Any:
+        self.streamed.append((url, seek))
+        return url
 
     def stream_feed(self, feed_proc: Any, seek: float = 0) -> Any:
         self.feed = feed_proc

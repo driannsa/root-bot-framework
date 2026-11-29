@@ -17,8 +17,8 @@ and providers return it directly.
 import asyncio
 import shutil
 import subprocess
-from collections.abc import AsyncIterator
-from enum import Enum
+from collections.abc import AsyncIterator, Callable
+from enum import StrEnum
 from typing import IO, Protocol, runtime_checkable
 
 from rootbot.errors import ConfigError
@@ -27,9 +27,11 @@ from rootbot.models import Track
 __all__ = [
     "AudioSource",
     "ChunkedStreamSource",
+    "FinishReason",
     "OwnedProcess",
     "PlaybackState",
     "TrackProvider",
+    "VoiceEvent",
     "VoicePlayer",
     "VoiceSession",
     "live_processes",
@@ -91,10 +93,13 @@ class VoicePlayer(VoiceSession, Protocol):
     gain: float
     paused: bool
     last_elapsed: float
+    on_disconnect: "Callable[[], None] | None"
     proc: "OwnedProcess | None"
     feed: "OwnedProcess | None"
 
     async def play_process(self, proc: "OwnedProcess") -> None: ...
+
+    def stream_url(self, url: str, seek: float = 0) -> "OwnedProcess": ...
 
     def stream_feed(
         self, feed_proc: "OwnedProcess", seek: float = 0
@@ -133,12 +138,45 @@ class TrackProvider(Protocol):
     def load(self, query: str) -> Track | None: ...
 
 
-class PlaybackState(Enum):
-    """The typed playback vocabulary consumers derive status from."""
+class PlaybackState(StrEnum):
+    """The typed playback vocabulary consumers derive status from.
+
+    The states a voice connection reports: ``IDLE`` (joined, with
+    nothing playing), ``PLAYING`` (a track is streaming) and
+    ``PAUSED`` (a track is loaded but held). A string enum, so the
+    value compares equal to its name in lowercase ("playing") as
+    well as to the member itself.
+    """
 
     IDLE = "idle"
     PLAYING = "playing"
     PAUSED = "paused"
+
+
+class FinishReason(StrEnum):
+    """Why a playback a plugin was waiting on ended (Std §4).
+
+    Returned by ``VoiceConnection.wait_finished``: ``ENDED`` (the
+    track played out), ``STOPPED`` (``stop()`` was called),
+    ``FAILED`` (playback raised) and ``DROPPED`` (the voice
+    transport died and the bounded reconnect gave up).
+    """
+
+    ENDED = "ended"
+    STOPPED = "stopped"
+    FAILED = "failed"
+    DROPPED = "dropped"
+
+
+class VoiceEvent(StrEnum):
+    """Connection lifecycle events delivered to ``on_event``
+    callbacks (Std §4): the transport ``DROPPED``, the connection
+    ``RECONNECTED`` (playback resumed on a fresh session), or the
+    reconnect ``GAVE_UP`` after its bounded attempts."""
+
+    DROPPED = "dropped"
+    RECONNECTED = "reconnected"
+    GAVE_UP = "gave_up"
 
 
 class ChunkedStreamSource:
