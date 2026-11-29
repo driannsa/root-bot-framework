@@ -14,6 +14,8 @@ __all__ = [
 
 
 class DictBridge:
+    __slots__ = ()
+
     def __getitem__(self, key: str) -> Any:
         try:
             return getattr(self, key)
@@ -33,7 +35,7 @@ class DictBridge:
         return {f.name: getattr(self, f.name) for f in fields(cast(Any, self))}
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class Message(DictBridge):
     id: str
     user_id: str | None = None
@@ -48,7 +50,7 @@ class Message(DictBridge):
         return cls(**{k: v for k, v in data.items() if k in known})
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class Channel(DictBridge):
     id: str
     name: str | None = None
@@ -62,7 +64,7 @@ class Channel(DictBridge):
         return cls(**{k: v for k, v in data.items() if k in known})
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class Community(DictBridge):
     id: str
     name: str | None = None
@@ -74,7 +76,7 @@ class Community(DictBridge):
         return cls(**{k: v for k, v in data.items() if k in known})
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class User(DictBridge):
     id: str
     name: str | None = None
@@ -85,14 +87,14 @@ class User(DictBridge):
         return cls(**{k: v for k, v in data.items() if k in known})
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class Role(DictBridge):
     id: str
     name: str | None = None
     community_id: str | None = None
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class Member(DictBridge):
     user_id: str
     community_id: str | None = None
@@ -100,7 +102,7 @@ class Member(DictBridge):
     roles: list[Any] = field(default_factory=list)
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class VoiceMember(DictBridge):
     user_id: str
     channel_id: str | None = None
@@ -111,7 +113,7 @@ class VoiceMember(DictBridge):
     is_screen: bool = False
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class Track(DictBridge):
     title: str
     url: str
