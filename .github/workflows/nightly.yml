@@ -1,0 +1,61 @@
+name: Nightly
+
+on:
+  schedule:
+    # 03:17 UTC daily; the suite runs under ~20 pytest-randomly
+    # seeds to shake out order-dependent flakes (the class of bug
+    # behind the Phase 6 CI hangs) that a single per-push seed
+    # cannot be expected to catch.
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  seed-sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          pip install -e ".[dev]"
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Test suite under 20 seeds
+        # Every seed runs even after a failure, so one night shows
+        # all the flaky orderings at once; the step fails at the
+        # end if any seed failed, with the failing seeds and their
+        # FAILED lines in the step summary for replay.
+        run: |
+          set +e
+          failed=""
+          {
+            echo "## Nightly seed sweep"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+          for seed in $(seq 1 20); do
+            echo "=== seed $seed ==="
+            pytest -q --randomly-seed=$seed 2>&1 | tee /tmp/seed-$seed.txt
+            status=${PIPESTATUS[0]}
+            if [ "$status" -ne 0 ]; then
+              failed="$failed $seed"
+              {
+                echo "### Seed $seed FAILED (replay: pytest --randomly-seed=$seed)"
+                echo ""
+                echo '```text'
+                grep "^FAILED " /tmp/seed-$seed.txt || tail -n 30 /tmp/seed-$seed.txt
+                echo '```'
+                echo ""
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          if [ -n "$failed" ]; then
+            echo "Failing seeds:$failed"
+            exit 1
+          fi
+          echo "All 20 seeds passed." >> "$GITHUB_STEP_SUMMARY"
