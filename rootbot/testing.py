@@ -1,3 +1,6 @@
+import asyncio
+from typing import Any
+
 from rootbot.models import Channel, Community, Message, VoiceMember
 
 __all__ = [
@@ -7,23 +10,78 @@ __all__ = [
     "fake_community",
     "fake_message",
     "fake_voice_member",
+    "load_payload_fixture",
 ]
 
 
 class FakeClock:
+    """A Clock whose time only moves when the test calls advance().
+
+    Implements the ``rootbot.clock.Clock`` protocol with the waiter
+    design from the hardening plan: ``sleep()`` registers a future that
+    ``advance()`` resolves once its deadline passes, so code under test
+    must be driven with ``advance()`` plus ``await asyncio.sleep(0)``
+    to let woken tasks run. The clock object is also callable
+    (``clock()`` == ``clock.monotonic()``) for call sites written
+    against the pre-Phase-3 callable style.
+    """
+
     def __init__(self, start: float = 1000.0):
         self.moment = start
         self.sleeps: list[float] = []
+        self._waiters: list[tuple[float, asyncio.Future[None]]] = []
 
     def __call__(self) -> float:
+        return self.monotonic()
+
+    def monotonic(self) -> float:
         return self.moment
 
     def advance(self, seconds: float) -> None:
         self.moment += seconds
+        for item in list(self._waiters):
+            wake_at, future = item
+            if wake_at <= self.moment:
+                self._waiters.remove(item)
+                if not future.done():
+                    future.set_result(None)
 
-    def sleep(self, seconds: float) -> None:
+    async def sleep(self, seconds: float) -> None:
         self.sleeps.append(seconds)
-        self.moment += seconds
+        if seconds <= 0:
+            return
+        future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        entry = (self.moment + seconds, future)
+        self._waiters.append(entry)
+        try:
+            await future
+        finally:
+            if entry in self._waiters:
+                self._waiters.remove(entry)
+
+
+def load_payload_fixture(path: str) -> dict[str, Any]:
+    """Load and validate a recorded payload fixture (ADR-008).
+
+    Returns the fixture as a dict with ``bytes`` values for ``request``
+    and ``response``. Raises ValueError for anything that is not a
+    version-1 fixture.
+    """
+    import base64
+    import json
+
+    with open(path) as fh:
+        data = json.load(fh)
+    if not isinstance(data, dict) or data.get("version") != 1:
+        raise ValueError(f"not a version-1 payload fixture: {path}")
+    for key in ("service", "method", "request", "response", "error"):
+        if key not in data:
+            raise ValueError(f"payload fixture {path} is missing {key!r}")
+    out = dict(data)
+    out["request"] = base64.b64decode(data["request"])
+    response = data["response"]
+    out["response"] = base64.b64decode(response) if response is not None else None
+    return out
 
 
 class FakeRootApi:
