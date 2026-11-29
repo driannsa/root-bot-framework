@@ -131,9 +131,7 @@ class BotConfig:
         for key in ("max_inflight_dispatches", "max_pending_asks_per_user"):
             value = getattr(self, key)
             if isinstance(value, bool) or not isinstance(value, int):
-                raise ConfigError(
-                    f"{key} must be an integer, got {_type_name(value)}"
-                )
+                raise ConfigError(f"{key} must be an integer, got {_type_name(value)}")
             if value < 1:
                 raise ConfigError(f"{key} must be at least 1")
         if self.payload_dir is not None and not isinstance(self.payload_dir, str):

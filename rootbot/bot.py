@@ -544,8 +544,7 @@ class Bot:
             raise ValueError(f"unknown event: {event}")
         if (
             user is not None
-            and self._pending_waits_for(user)
-            >= self.config.max_pending_asks_per_user
+            and self._pending_waits_for(user) >= self.config.max_pending_asks_per_user
         ):
             raise TooManyWaitersError(
                 f"too many pending waits for one user "
