@@ -9,11 +9,11 @@ from dataclasses import dataclass, replace
 from typing import Any, cast, overload
 
 from rootbot.chat import ChatWatcher
-from rootbot.client import RootApi
 from rootbot.clock import Clock, as_clock
 from rootbot.config import MODULE_NAME_RE, BotConfig, SecretStr
 from rootbot.converters import parse_bool, parse_duration, parse_float, parse_int
 from rootbot.core.cache import EntityCache
+from rootbot.core.client import RootApi
 from rootbot.core.models import Channel, Community, Member, Message, User, VoiceMember
 from rootbot.errors import (
     AuthError,

@@ -11,7 +11,7 @@ from examples.musicbot import musicbot as bot_module
 from examples.musicbot.musicbot import ServeBot, progress_bar, smart_shuffle
 from rootbot import wire
 from rootbot.chat import ChatWatcher
-from rootbot.client import RootApi
+from rootbot.core.client import RootApi
 
 CA = "aaaaaaaa-1111-4111-8111-111111111111"
 CB = "bbbbbbbb-2222-4222-8222-222222222222"

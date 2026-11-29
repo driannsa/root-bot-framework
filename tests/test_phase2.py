@@ -18,10 +18,10 @@ sys.modules.setdefault("livekit", types.ModuleType("livekit"))
 sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import rootbot.client as client_module
+import rootbot.core.client as client_module
 from rootbot import wire
-from rootbot.client import RootApi, _parse_message
 from rootbot.config import BotConfig, SecretStr, load_config, load_token
+from rootbot.core.client import RootApi, _parse_message
 from rootbot.core.models import Channel, Message
 from rootbot.errors import (
     APIError,

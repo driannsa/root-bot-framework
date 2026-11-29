@@ -22,13 +22,13 @@ sys.modules.setdefault("livekit", types.ModuleType("livekit"))
 sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import rootbot.client as client_module
 import rootbot.config as config_module
+import rootbot.core.client as client_module
 from rootbot import wire
 from rootbot.bot import Bot
-from rootbot.client import RetryPolicy, RootApi
 from rootbot.clock import CallableClock, SystemClock
 from rootbot.config import BotConfig
+from rootbot.core.client import RetryPolicy, RootApi
 from rootbot.errors import AuthError, NetworkError, TokenMissingError
 from rootbot.logging import RedactingFormatter, register_secret
 from rootbot.testing import (
