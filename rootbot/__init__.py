@@ -1,13 +1,16 @@
 from rootbot.bot import Bot, Command, Context
 from rootbot.cache import EntityCache
 from rootbot.client import RetryPolicy, RootApi
-from rootbot.config import BotConfig, load_config, load_token
+from rootbot.config import BotConfig, SecretStr, load_config, load_token
 from rootbot.errors import (
     APIError,
     AuthError,
     ConfigError,
     ConversionError,
+    NetworkError,
     NotFoundError,
+    ProtocolError,
+    RateLimitError,
     RootBotError,
     TokenMissingError,
 )
@@ -38,11 +41,15 @@ __all__ = [
     "EntityCache",
     "Member",
     "Message",
+    "NetworkError",
     "NotFoundError",
+    "ProtocolError",
+    "RateLimitError",
     "RetryPolicy",
     "Role",
     "RootApi",
     "RootBotError",
+    "SecretStr",
     "TokenMissingError",
     "Track",
     "User",
