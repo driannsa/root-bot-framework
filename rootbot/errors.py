@@ -5,9 +5,12 @@ __all__ = [
     "ConversionError",
     "NetworkError",
     "NotFoundError",
+    "PluginConflictError",
     "PluginDependencyError",
     "PluginError",
     "PluginNotLoadedError",
+    "PluginSetupError",
+    "PluginTimeoutError",
     "PluginVersionError",
     "ProtocolError",
     "RateLimitError",
@@ -110,16 +113,38 @@ class PluginError(RootBotError):
 
 
 class PluginDependencyError(PluginError):
-    """A plugin's declared dependencies are missing or cyclic."""
+    """A plugin's declared dependencies are missing or cyclic, or an
+    unload/reload was refused because loaded plugins depend on it."""
 
 
 class PluginVersionError(PluginError):
     """A plugin's framework version range excludes this framework,
-    or a version string or range is malformed."""
+    a version specifier is malformed, or the plugin's declared
+    ``api_version`` does not match ``PLUGIN_API_VERSION``."""
 
 
 class PluginNotLoadedError(PluginError):
-    """An unload or reload named a plugin that is not loaded."""
+    """An unload or reload named a plugin that is not loaded, or a
+    reload named a plugin that is not in the configured plugin list."""
+
+
+class PluginSetupError(PluginError):
+    """A plugin's ``setup`` or ``teardown`` raised, has the wrong
+    shape (not an async function taking the plugin context), or the
+    plugin failed load-time validation: bad attribute types, a name
+    that is not a slug, or a name that is already taken."""
+
+
+class PluginConflictError(PluginError):
+    """A plugin tried to register a command name or alias that is
+    already taken by the bot, by another plugin, or reserved for a
+    framework command (``status``, ``shutdown``, ``reload``)."""
+
+
+class PluginTimeoutError(PluginError):
+    """A plugin's ``setup`` or ``teardown`` did not finish within
+    the configured timeout (``BotConfig.plugin_setup_timeout`` /
+    ``BotConfig.plugin_teardown_timeout``)."""
 
 
 class ConfigError(RootBotError):
