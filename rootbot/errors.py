@@ -17,6 +17,9 @@ __all__ = [
     "RootBotError",
     "TokenMissingError",
     "TooManyWaitersError",
+    "VoiceBusyError",
+    "VoiceJoinError",
+    "VoicePlaybackError",
     "WaitTimeoutError",
 ]
 
@@ -145,6 +148,37 @@ class PluginTimeoutError(PluginError):
     """A plugin's ``setup`` or ``teardown`` did not finish within
     the configured timeout (``BotConfig.plugin_setup_timeout`` /
     ``BotConfig.plugin_teardown_timeout``)."""
+
+
+class VoiceJoinError(PluginError):
+    """A plugin's voice join failed (Std §4, plugin voice facade).
+
+    Raised by ``VoiceFacade.join`` when the session cannot be
+    created or the player cannot connect, and when the joining
+    plugin is disabled in the target community. The underlying
+    transport error is chained as the cause; no bare RuntimeError
+    escapes a join.
+    """
+
+
+class VoiceBusyError(VoiceJoinError):
+    """The community's one voice connection is already taken.
+
+    A community has exactly one voice connection across ALL
+    plugins (Std §4): a join by another plugin, or by the owning
+    plugin naming a different channel, is refused with this error
+    so "busy" is distinguishable from an ordinary join failure.
+    """
+
+
+class VoicePlaybackError(PluginError):
+    """Playback through a plugin voice connection failed.
+
+    Raised when starting or seeking playback fails (the transport
+    error is chained as the cause), and by ``seek`` when nothing
+    is playing. A failure of a track already playing is reported
+    through ``wait_finished`` as ``FinishReason.FAILED`` instead.
+    """
 
 
 class ConfigError(RootBotError):
