@@ -523,9 +523,7 @@ class VoiceConnection:
                 legacy = getattr(self._player, "stream_url", None)
                 try:
                     if legacy is None:
-                        raise VoicePlaybackError(
-                            "the voice player cannot open URLs"
-                        )
+                        raise VoicePlaybackError("the voice player cannot open URLs")
                     proc = legacy(url, seek=seek)
                 except Exception as e:
                     self._failure = e
