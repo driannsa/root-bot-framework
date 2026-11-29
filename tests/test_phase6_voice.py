@@ -34,7 +34,7 @@ from rootbot.errors import (
 from rootbot.settings import CommunitySettings
 from rootbot.testing import FakeClock, FakePlayer, FakeRootApi, fake_voice_member
 from rootbot.urlfetch import FetchPipe, FetchPolicy, UrlFetch
-from rootbot.voice import pipe_to_pcm_args
+from rootbot.voice.player import pipe_to_pcm_args
 from rootbot.voiceio import FinishReason, PlaybackState, VoiceEvent
 
 CA = "aaaaaaaa-1111-4111-8111-111111111111"

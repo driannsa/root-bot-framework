@@ -271,3 +271,16 @@ class Player:
         await self.room.disconnect()
         self.connected = False
         self.dropped = False
+
+
+# Compatibility: this module moved from rootbot.voice to
+# rootbot.voice.player in the restructure; the rootbot.voice package
+# re-exports its surface as a shim until the next minor bump. Public
+# classes keep their historical __module__ so introspection
+# (including the public API snapshot), reprs and pickling through the
+# old path are unchanged.
+for _name in __all__:
+    _obj = globals()[_name]
+    if isinstance(_obj, type) and _obj.__module__ == __name__:
+        _obj.__module__ = "rootbot.voice"
+del _name, _obj

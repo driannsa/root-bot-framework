@@ -1215,7 +1215,7 @@ class Bot:
         factory = self.voice_player_factory
         if factory is not None:
             return factory(url, jwt)
-        from rootbot.voice import Player
+        from rootbot.voice.player import Player
 
         return Player(url, jwt)
 

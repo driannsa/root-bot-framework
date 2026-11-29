@@ -59,7 +59,7 @@ select = ["E", "F", "I", "B", "UP", "ASYNC", "SIM", "RUF", "S", "T20", "PT", "C4
 # curl with a fixed argument list; password_file is a parameter name.
 "rootbot/music.py" = ["S107", "S310", "S603", "S607"]
 # The player spawns ffmpeg/yt-dlp with fixed argument lists.
-"rootbot/voice.py" = ["S603"]
+"rootbot/voice/player.py" = ["S603"]
 # The ownership helper spawns children with fixed argument lists
 # supplied by its callers (ffmpeg, yt-dlp, curl); there is no shell.
 "rootbot/voiceio.py" = ["S603", "S607"]
