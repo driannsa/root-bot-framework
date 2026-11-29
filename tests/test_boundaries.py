@@ -23,6 +23,8 @@ PUBLIC_MODULES = [
     "rootbot.clock",
     "rootbot.config",
     "rootbot.converters",
+    "rootbot.deprecation",
+    "rootbot.diagnostics",
     "rootbot.errors",
     "rootbot.logging",
     "rootbot.middleware",

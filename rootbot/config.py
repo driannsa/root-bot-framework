@@ -4,9 +4,16 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from rootbot.deprecation import next_minor_version, resolve_aliased_keys
 from rootbot.errors import ConfigError, TokenMissingError
 
-__all__ = ["BotConfig", "SecretStr", "load_config", "load_token"]
+__all__ = [
+    "CONFIG_KEY_ALIASES",
+    "BotConfig",
+    "SecretStr",
+    "load_config",
+    "load_token",
+]
 
 TOKEN_HINT = (
     "ROOT_TOKEN is not set: put it in the environment or in a .env file "
@@ -57,6 +64,15 @@ def _type_name(value: object) -> str:
 # allowed to purge; anything else is refused before it can name a
 # sys.modules entry.
 MODULE_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$")
+
+# Config-key aliases (Std section 28): old name -> current name
+# for keys renamed in a release. An alias keeps the old key
+# working for ONE release: load_config renames it and emits a
+# RootBotDeprecationWarning naming the removal version (the
+# next minor bump), where the alias is deleted again. The
+# stability policy in the guide lists the live aliases;
+# currently there are none.
+CONFIG_KEY_ALIASES: dict[str, str] = {}
 
 
 @dataclass
@@ -352,6 +368,17 @@ def load_config(env_file: str | None = None, json_file: str | None = None) -> Bo
                 f"config file {json_file} must contain a JSON object, "
                 f"got {_type_name(data)}"
             )
+    if data:
+        # Config-key aliases (Std section 28): rename old keys
+        # (with a deprecation warning) before the known/extra
+        # split, so an aliased key lands on its field instead of
+        # in extra. The version import is lazy because
+        # rootbot/__init__ imports this module.
+        from rootbot import __version__
+
+        data = resolve_aliased_keys(
+            data, CONFIG_KEY_ALIASES, removal=next_minor_version(__version__)
+        )
     known = {
         "prefix",
         "community_id",
