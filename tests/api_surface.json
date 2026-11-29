@@ -12,7 +12,7 @@
   "Context": "Context(bot: rootbot.bot.Bot, message: rootbot.models.Message, command: str, args: str)",
   "ConversionError": "ConversionError(message: str, value: str | None = None, kind: str | None = None) -> None",
   "EntityCache": "EntityCache(maxsize: int = 1024)",
-  "Health": "Health(running: bool, last_poll_age: float | None, healthy: bool) -> None",
+  "Health": "Health(running: bool, last_poll_age: float | None, healthy: bool, dispatch_inflight: int = 0, dispatch_waiting: int = 0, dispatch_saturated: bool = False, poll_consecutive_errors: int = 0, last_poll_error: str | None = None, last_poll_error_age: float | None = None, poll_failing: bool = False) -> None",
   "Member": "Member(user_id: str, community_id: str | None = None, name: str | None = None, roles: list[typing.Any] = <factory>) -> None",
   "Message": "Message(id: str, user_id: str | None = None, user_name: str | None = None, content: str | None = None, container_id: str | None = None, community_id: str | None = None) -> None",
   "NetworkError": "NetworkError(message: str, status: int | None = None, service: str | None = None, method: str | None = None) -> None",
@@ -37,7 +37,7 @@
   "Bot": "Bot(token: str | None = None, api: rootbot.client.RootApi | None = None, config: rootbot.config.BotConfig | None = None, clock: rootbot.clock.Clock | collections.abc.Callable[[], float] | None = None)",
   "Command": "Command(name: str, handler: collections.abc.Callable[['Context'], collections.abc.Awaitable[typing.Any]], brief: str = '', usage: str = '', cooldown: float = 0.0, aliases: tuple[str, ...] = (), owner_only: bool = False, cooldown_scope: str = 'user', requires: collections.abc.Callable[['Context'], bool] | None = None, bot_requires: collections.abc.Callable[['Context'], str | None] | None = None, denied_reply: str | None = None) -> None",
   "Context": "Context(bot: rootbot.bot.Bot, message: rootbot.models.Message, command: str, args: str)",
-  "Health": "Health(running: bool, last_poll_age: float | None, healthy: bool) -> None"
+  "Health": "Health(running: bool, last_poll_age: float | None, healthy: bool, dispatch_inflight: int = 0, dispatch_waiting: int = 0, dispatch_saturated: bool = False, poll_consecutive_errors: int = 0, last_poll_error: str | None = None, last_poll_error_age: float | None = None, poll_failing: bool = False) -> None"
  },
  "rootbot.cache": {
   "EntityCache": "EntityCache(maxsize: int = 1024)"

@@ -79,11 +79,28 @@ class Health:
     ``last_poll_age`` is seconds (on the bot's clock) since the last
     successful poll, or None before the first one. ``healthy`` is True
     while running with a poll no older than three poll intervals.
+
+    Two failure shapes are reported separately, because they ask for
+    different responses. ``dispatch_saturated`` means every in-flight
+    dispatch slot (``BotConfig.max_inflight_dispatches``) is busy and
+    further messages are waiting: handlers are the bottleneck, the
+    bot itself is fine. ``poll_failing`` means the poll loop is on an
+    error streak — ``poll_consecutive_errors`` counts it, and
+    ``last_poll_error`` / ``last_poll_error_age`` describe the most
+    recent failure (kept after recovery, as history; the streak
+    counters are what clear).
     """
 
     running: bool
     last_poll_age: float | None
     healthy: bool
+    dispatch_inflight: int = 0
+    dispatch_waiting: int = 0
+    dispatch_saturated: bool = False
+    poll_consecutive_errors: int = 0
+    last_poll_error: str | None = None
+    last_poll_error_age: float | None = None
+    poll_failing: bool = False
 
 
 COOLDOWN_SCOPES = ("user", "community", "global")
@@ -343,6 +360,11 @@ class Bot:
         self._stopping: asyncio.Event | None = None
         self._signal_loop: asyncio.AbstractEventLoop | None = None
         self._last_poll_at: float | None = None
+        self._poll_consecutive_errors = 0
+        self._last_poll_error: str | None = None
+        self._last_poll_error_at: float | None = None
+        self._dispatch_inflight = 0
+        self._dispatch_waiting = 0
         self._send_queue: asyncio.Queue[tuple[str, str]] | None = None
         self._send_dropped = 0
 
@@ -773,14 +795,33 @@ class Bot:
         return float(self._clock_obj.monotonic())
 
     def health(self) -> Health:
-        """Current health: running flag and age of the last good poll."""
+        """Current health: running flag and age of the last good poll,
+        plus the dispatch-saturation and poll-failure signals."""
         age = None
         if self._last_poll_at is not None:
             age = max(0.0, self._now() - self._last_poll_at)
         healthy = bool(
             self.running and age is not None and age <= 3.0 * self.config.poll_seconds
         )
-        return Health(running=self.running, last_poll_age=age, healthy=healthy)
+        error_age = None
+        if self._last_poll_error_at is not None:
+            error_age = max(0.0, self._now() - self._last_poll_error_at)
+        saturated = (
+            self._dispatch_inflight >= self.config.max_inflight_dispatches
+            and self._dispatch_waiting > 0
+        )
+        return Health(
+            running=self.running,
+            last_poll_age=age,
+            healthy=healthy,
+            dispatch_inflight=self._dispatch_inflight,
+            dispatch_waiting=self._dispatch_waiting,
+            dispatch_saturated=saturated,
+            poll_consecutive_errors=self._poll_consecutive_errors,
+            last_poll_error=self._last_poll_error,
+            last_poll_error_age=error_age,
+            poll_failing=self._poll_consecutive_errors > 0,
+        )
 
     def _cooldown_blocked(self, cmd: Command, ctx: Context) -> float:
         if cmd.cooldown <= 0:
@@ -1089,10 +1130,29 @@ class Bot:
         # unbounded task set. Shutdown still cancels everything in
         # ``pending``, semaphore waiters included.
         semaphore = asyncio.Semaphore(self.config.max_inflight_dispatches)
+        self._dispatch_inflight = 0
+        self._dispatch_waiting = 0
 
         async def _dispatch_capped(message: Message | dict[str, Any]) -> bool:
-            async with semaphore:
-                return await self.dispatch(message)
+            # The counters behind health()'s saturation signal:
+            # waiting from task creation until a slot frees, in
+            # flight for the dispatch itself. Cancellation while
+            # waiting never acquired a slot, so only the waiting
+            # count is given back on that path.
+            self._dispatch_waiting += 1
+            acquired = False
+            try:
+                async with semaphore:
+                    acquired = True
+                    self._dispatch_waiting -= 1
+                    self._dispatch_inflight += 1
+                    try:
+                        return await self.dispatch(message)
+                    finally:
+                        self._dispatch_inflight -= 1
+            finally:
+                if not acquired:
+                    self._dispatch_waiting -= 1
 
         def _dispatch_done(task: asyncio.Task[bool]) -> None:
             pending.discard(task)
@@ -1115,7 +1175,11 @@ class Bot:
                         pending.add(task)
                         task.add_done_callback(_dispatch_done)
                     self._last_poll_at = self._now()
+                    self._poll_consecutive_errors = 0
                 except Exception as e:
+                    self._poll_consecutive_errors += 1
+                    self._last_poll_error = repr(e)
+                    self._last_poll_error_at = self._now()
                     log.info(f"serve: poll error: {e!r}")
                 await self.emit("on_tick", self)
                 await self._sleep(self.config.poll_seconds)
@@ -1216,6 +1280,9 @@ class Bot:
         self._stop_requested = False
         self._stopping = asyncio.Event()
         self._last_poll_at = None
+        self._poll_consecutive_errors = 0
+        self._last_poll_error = None
+        self._last_poll_error_at = None
         self._send_queue = asyncio.Queue(maxsize=self.config.send_queue_size)
         self._install_signal_handlers()
         watch_voice = bool(
