@@ -27,6 +27,7 @@ PUBLIC_MODULES = [
     "rootbot.middleware",
     "rootbot.models",
     "rootbot.music",
+    "rootbot.settings",
     "rootbot.testing",
     "rootbot.text",
     "rootbot.voice",
