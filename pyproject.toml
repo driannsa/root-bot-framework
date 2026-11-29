@@ -75,6 +75,6 @@ markers = [
 source = ["rootbot"]
 
 [tool.coverage.report]
-# Phase 1 baseline measured 2026-11-29 (69.35%, original suites). Ratchet:
-# this number may only go up.
-fail_under = 69
+# Phase 1 baseline measured 2026-11-29 (69.35%, original suites); Phase 2
+# raised it to 70 (measured 70.25%). Ratchet: this number may only go up.
+fail_under = 70
