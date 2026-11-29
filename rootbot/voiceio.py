@@ -15,11 +15,13 @@ and providers return it directly.
 """
 
 import asyncio
+import shutil
 import subprocess
 from collections.abc import AsyncIterator
 from enum import Enum
 from typing import IO, Protocol, runtime_checkable
 
+from rootbot.errors import ConfigError
 from rootbot.models import Track
 
 __all__ = [
@@ -31,8 +33,30 @@ __all__ = [
     "VoicePlayer",
     "VoiceSession",
     "live_processes",
+    "require_ffmpeg",
     "spawn_process",
 ]
+
+
+def require_ffmpeg() -> str:
+    """The path to the ``ffmpeg`` binary, or a clear error.
+
+    Every audio conversion in the framework shells out to ffmpeg,
+    and a missing binary otherwise surfaces as a bare
+    ``FileNotFoundError`` deep inside playback (that is how CI run
+    #16 failed, invisibly, on all three Python legs). Call this at
+    startup when voice is enabled, and at the point of conversion,
+    so the failure names the problem and the fix.
+    """
+    path = shutil.which("ffmpeg")
+    if path is None:
+        raise ConfigError(
+            "ffmpeg is required for voice playback but was not found "
+            "on PATH. Install it with: apt install ffmpeg "
+            "(Debian/Ubuntu), brew install ffmpeg (macOS), or "
+            "winget install ffmpeg (Windows)."
+        )
+    return path
 
 
 @runtime_checkable

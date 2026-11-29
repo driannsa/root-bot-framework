@@ -143,6 +143,7 @@
   "VoicePlayer": "VoicePlayer(*args, **kwargs)",
   "VoiceSession": "VoiceSession(*args, **kwargs)",
   "live_processes": "live_processes() -> list[rootbot.voiceio.OwnedProcess]",
+  "require_ffmpeg": "require_ffmpeg() -> str",
   "spawn_process": "spawn_process(args: list[str], *, name: str = '', stdin: Union[IO[bytes], int, NoneType] = None, stdout: Union[IO[bytes], int, NoneType] = None, stderr: Union[IO[bytes], int, NoneType] = None) -> rootbot.voiceio.OwnedProcess"
  }
 }

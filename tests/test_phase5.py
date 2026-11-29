@@ -109,7 +109,13 @@ sys.modules["livekit"].rtc = _existing_rtc
 
 import pytest
 
-from rootbot.errors import APIError, NetworkError, ProtocolError, RateLimitError
+from rootbot.errors import (
+    APIError,
+    ConfigError,
+    NetworkError,
+    ProtocolError,
+    RateLimitError,
+)
 from rootbot.music import Lavalink
 from rootbot.voice import Player
 from rootbot.voiceio import (
@@ -301,6 +307,23 @@ def test_player_to_pcm_spawns_owned_ffmpeg():
         owned.stop()
         producer.stop()
     assert owned not in live_processes()
+
+
+def test_player_to_pcm_without_ffmpeg_is_a_clear_error(monkeypatch):
+    # The CI run #16 failure mode: no ffmpeg on PATH must surface as
+    # a named, actionable error, not a bare FileNotFoundError.
+    import shutil
+
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    player = Player("wss://fake.invalid", "jwt")
+    producer = spawn_process(
+        EXIT_CHILD, name="producer", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+    )
+    try:
+        with pytest.raises(ConfigError, match="ffmpeg is required"):
+            player.to_pcm(producer.stdout)
+    finally:
+        producer.stop()
 
 
 # --- T5.1/T5.5: Lavalink is a TrackProvider, failures classified -----

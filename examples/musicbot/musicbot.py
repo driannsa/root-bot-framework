@@ -12,7 +12,7 @@ from rootbot.errors import TokenMissingError
 from rootbot.models import Message
 from rootbot.music import Lavalink, clean_query, youtube_id
 from rootbot.voice import Player
-from rootbot.voiceio import PlaybackState, TrackProvider
+from rootbot.voiceio import PlaybackState, TrackProvider, require_ffmpeg
 
 lavalink: TrackProvider = Lavalink.from_env()
 
@@ -846,6 +846,10 @@ async def main():
         raise SystemExit(str(e))
     cfg = load_cfg()
     api = RootApi(token)
+    # Both paths below (serve, and the direct Player smoke paths)
+    # convert audio with ffmpeg; fail at startup with the clear
+    # message instead of mid-playback with a FileNotFoundError.
+    require_ffmpeg()
     if len(sys.argv) > 1 and sys.argv[1] == "serve":
         await ServeBot(api, cfg).run()
         return

@@ -11,7 +11,12 @@ from typing import Any
 
 from livekit import rtc
 
-from rootbot.voiceio import ChunkedStreamSource, OwnedProcess, spawn_process
+from rootbot.voiceio import (
+    ChunkedStreamSource,
+    OwnedProcess,
+    require_ffmpeg,
+    spawn_process,
+)
 
 __all__ = ["Player", "scale_pcm"]
 
@@ -148,6 +153,7 @@ class Player:
                     )
 
     def to_pcm(self, source_stdout: Any, seek: float = 0) -> OwnedProcess:
+        require_ffmpeg()
         args = ["ffmpeg", "-i", "pipe:0"]
         if seek and seek > 0:
             args += ["-ss", f"{seek:.2f}"]
