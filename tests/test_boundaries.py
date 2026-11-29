@@ -31,6 +31,7 @@ PUBLIC_MODULES = [
     "rootbot.testing",
     "rootbot.text",
     "rootbot.voice",
+    "rootbot.voiceio",
 ]
 PRIVATE_MODULES = {"rootbot.wire", "rootbot.chat"}
 
