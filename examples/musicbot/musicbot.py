@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import functools
 import json
 import os
 import random
@@ -31,6 +32,25 @@ def open_stream(player, url, seek=0):
     if video_id and lavalink.available():
         return player.stream_feed(lavalink.open_stream(video_id), seek=seek)
     return player.stream_ytdlp(url, seek=seek)
+
+
+def _serialized(fn):
+    """Run a ServeBot command under the bot's queue lock.
+
+    Rapid commands take effect in the order they were issued: a
+    !stop issued while a !play is still resolving is not overtaken
+    by that play's enqueue, and two queue mutations never
+    interleave at an await. The playback loop takes the same lock
+    around its track-start section, so a track cannot start
+    between a stop's queue clear and its interrupt either.
+    """
+
+    @functools.wraps(fn)
+    async def wrapper(self, *args, **kwargs):
+        async with self._queue_lock_for_loop():
+            return await fn(self, *args, **kwargs)
+
+    return wrapper
 
 
 HELP_TEXT = (
@@ -174,6 +194,8 @@ class ServeBot(Bot):
         self._watchdog_last = 0.0
         self._voice_seen_connected = False
         self._reconnect_task = None
+        self._queue_lock = None
+        self._queue_lock_loop = None
         self._register_framework()
 
     def _register_framework(self):
@@ -658,18 +680,39 @@ class ServeBot(Bot):
         await self.say(last["container_id"], "Autoplay: queued related tracks")
         return True
 
+    def _queue_lock_for_loop(self):
+        """The lock serializing queue mutations and playback starts.
+
+        Created lazily per event loop: asyncio locks bind to the
+        loop that first waits on them, and tests drive one bot from
+        several asyncio.run() calls. Production runs a single loop
+        forever, so there the lock is created exactly once.
+        """
+        loop = asyncio.get_running_loop()
+        if self._queue_lock is None or self._queue_lock_loop is not loop:
+            self._queue_lock = asyncio.Lock()
+            self._queue_lock_loop = loop
+        return self._queue_lock
+
     async def playback_loop(self):
         try:
             while True:
-                if not self.queue:
-                    if not await self.autoplay_refill():
-                        break
-                item = self.queue.pop(0)
-                self.current = item
-                self.history.append(item)
-                self.history = self.history[-HISTORY_KEEP:]
-                await self.ensure_voice()
-                await self.say(item["container_id"], self.np_card(item, 0))
+                # The track-start section takes the queue lock, so
+                # it is atomic against the serialized commands: a
+                # stop either lands before it (the queue it cleared
+                # stays cleared and nothing starts) or after it
+                # (the started track is there for the stop to
+                # interrupt). Playback itself runs unlocked.
+                async with self._queue_lock_for_loop():
+                    if not self.queue:
+                        if not await self.autoplay_refill():
+                            break
+                    item = self.queue.pop(0)
+                    self.current = item
+                    self.history.append(item)
+                    self.history = self.history[-HISTORY_KEEP:]
+                    await self.ensure_voice()
+                    await self.say(item["container_id"], self.np_card(item, 0))
                 duration_s = item["duration"] / 1000 if item.get("duration") else None
                 dur_label = f"{duration_s:.0f}s" if duration_s else "unknown"
                 print(
@@ -764,6 +807,7 @@ class ServeBot(Bot):
             )
         self.kick_playback()
 
+    @_serialized
     async def cmd_play(self, msg, arg):
         cid = msg["container_id"]
         if not arg:
@@ -817,6 +861,7 @@ class ServeBot(Bot):
         lines.append(box_sep())
         await self.say(cid, fenced_box(lines))
 
+    @_serialized
     async def handle_pick(self, msg, text):
         key = (msg["user_id"], msg["container_id"])
         pick = self.picks.get(key)
@@ -852,6 +897,7 @@ class ServeBot(Bot):
             self.player.set_paused(False)
             await self.say(msg["container_id"], "Resumed.")
 
+    @_serialized
     async def cmd_skip(self, msg):
         if self.current and self.player:
             self.interrupted = True
@@ -860,6 +906,7 @@ class ServeBot(Bot):
         else:
             await self.say(msg["container_id"], "Nothing is playing.")
 
+    @_serialized
     async def cmd_stop(self, msg):
         self.queue.clear()
         if self.player:
@@ -923,6 +970,7 @@ class ServeBot(Bot):
             return
         await self.say(msg["container_id"], f"Loop: {self.loop_mode}")
 
+    @_serialized
     async def cmd_shuffle(self, msg):
         if not self.queue:
             await self.say(msg["container_id"], "Queue is empty.")
@@ -945,6 +993,7 @@ class ServeBot(Bot):
             msg["container_id"], f"Autoplay: {'on' if self.autoplay else 'off'}"
         )
 
+    @_serialized
     async def cmd_remove(self, msg, arg):
         cid = msg["container_id"]
         try:
@@ -958,6 +1007,7 @@ class ServeBot(Bot):
         item = self.queue.pop(n - 1)
         await self.say(cid, "Removed: " + item["title"])
 
+    @_serialized
     async def cmd_clear(self, msg):
         count = len(self.queue)
         self.queue.clear()
