@@ -1,6 +1,7 @@
-from rootbot.bot import Bot, Command, Context
+from rootbot.bot import Bot, Command, Context, Health
 from rootbot.cache import EntityCache
 from rootbot.client import RetryPolicy, RootApi
+from rootbot.clock import Clock, SystemClock
 from rootbot.config import BotConfig, SecretStr, load_config, load_token
 from rootbot.errors import (
     APIError,
@@ -33,12 +34,14 @@ __all__ = [
     "Bot",
     "BotConfig",
     "Channel",
+    "Clock",
     "Command",
     "Community",
     "ConfigError",
     "Context",
     "ConversionError",
     "EntityCache",
+    "Health",
     "Member",
     "Message",
     "NetworkError",
@@ -50,6 +53,7 @@ __all__ = [
     "RootApi",
     "RootBotError",
     "SecretStr",
+    "SystemClock",
     "TokenMissingError",
     "Track",
     "User",

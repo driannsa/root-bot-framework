@@ -452,7 +452,7 @@ class ServeBot(Bot):
 
     async def idle_leave(self):
         try:
-            await asyncio.sleep(IDLE_LEAVE_SECONDS)
+            await self.clock.sleep(IDLE_LEAVE_SECONDS)
             if self.player and not self.current and not self.queue:
                 await self.leave_voice()
                 print("serve: idle auto-leave", flush=True)

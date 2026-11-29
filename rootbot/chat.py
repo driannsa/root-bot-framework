@@ -18,6 +18,11 @@ class ChatWatcher:
         self.containers = dict(containers)
         self.self_id = self_id
         self.seen: set[str] = set()
+        self.closed = False
+
+    def close(self) -> None:
+        """Mark the watcher closed (Bot calls this on shutdown, T3.4)."""
+        self.closed = True
 
     def _fetch(self, container_id: str, limit: int = 20) -> list[Message]:
         community_id = self.containers[container_id]

@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
-import time
+import signal
+import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import Any, overload
@@ -8,17 +9,18 @@ from typing import Any, overload
 from rootbot.cache import EntityCache
 from rootbot.chat import ChatWatcher
 from rootbot.client import RootApi
+from rootbot.clock import Clock, as_clock
 from rootbot.config import BotConfig, SecretStr
 from rootbot.converters import parse_bool, parse_duration, parse_float, parse_int
 from rootbot.errors import ConfigError, ConversionError
-from rootbot.logging import get_logger
+from rootbot.logging import get_logger, register_secret
 from rootbot.middleware import Middleware
 from rootbot.models import Channel, Community, Member, Message, User
 from rootbot.text import split_message
 
 log = get_logger("rootbot.bot")
 
-__all__ = ["Bot", "Command", "Context"]
+__all__ = ["Bot", "Command", "Context", "Health"]
 
 EVENTS = (
     "on_ready",
@@ -31,6 +33,20 @@ EVENTS = (
 
 HandlerFn = Callable[["Context"], Awaitable[Any]]
 HookFn = Callable[["Context"], Awaitable[Any]]
+
+
+@dataclass(frozen=True)
+class Health:
+    """A snapshot of the bot's runtime health (T3.6).
+
+    ``last_poll_age`` is seconds (on the bot's clock) since the last
+    successful poll, or None before the first one. ``healthy`` is True
+    while running with a poll no older than three poll intervals.
+    """
+
+    running: bool
+    last_poll_age: float | None
+    healthy: bool
 
 
 @dataclass
@@ -93,12 +109,16 @@ class Bot:
         token: str | None = None,
         api: RootApi | None = None,
         config: BotConfig | None = None,
-        clock: Callable[[], float] | None = None,
+        clock: Clock | Callable[[], float] | None = None,
     ):
         self.config = config or BotConfig()
         self.config.validate()
         self._api = api
         self._token = token or self.config.token
+        if isinstance(token, str):
+            register_secret(token)
+        if isinstance(self.config.token, SecretStr):
+            register_secret(self.config.token.reveal())
         self.watcher: ChatWatcher | None = None
         self.self_id: str | None = None
         self.self_name: str | None = None
@@ -111,11 +131,25 @@ class Bot:
         self._before: list[HookFn] = []
         self._after: list[HookFn] = []
         self._cooldowns: dict[tuple[str, str], float] = {}
-        self._clock: Callable[[], float] = clock or time.monotonic
+        # ADR-004: every Bot timer reads this one clock. A bare
+        # callable is still accepted and wrapped (CallableClock).
+        self._clock_obj: Clock = as_clock(clock)
+        self._clock: Callable[[], float] = self._clock_obj.monotonic
         self._presence: dict[tuple[str, str, str], Any] = {}
         self._presence_primed = False
         self.cache = EntityCache()
         self.running = False
+        self._stop_requested = False
+        self._stopping: asyncio.Event | None = None
+        self._signal_loop: asyncio.AbstractEventLoop | None = None
+        self._last_poll_at: float | None = None
+        self._send_queue: asyncio.Queue[tuple[str, str]] | None = None
+        self._send_dropped = 0
+
+    @property
+    def clock(self) -> Clock:
+        """The bot's clock (ADR-004): subclass timers should use it too."""
+        return self._clock_obj
 
     @property
     def api(self) -> RootApi:
@@ -253,12 +287,49 @@ class Bot:
         return self.self_id, self.self_name
 
     async def say(self, container_id: str, text: str) -> str | None:
+        """Send a message, splitting at the configured length limit.
+
+        While the bot is running under :meth:`start`, sends go through
+        a bounded queue (``BotConfig.send_queue_size``) drained by one
+        consumer task, so a burst of replies cannot stampede the API.
+        Full-queue policy: **drop with a warning** — the chunk is
+        logged and counted (``bot._send_dropped``), and ``say`` returns
+        None for queued chunks since no message id exists yet. Outside
+        ``start()`` (tests, one-off dispatch) sends go directly to the
+        watcher as before and return its message id.
+        """
         if self.watcher is None:
             return None
         result = None
         for chunk in split_message(text, self.config.message_limit):
-            result = self.watcher.send(container_id, chunk)
+            if self._send_queue is not None:
+                try:
+                    self._send_queue.put_nowait((container_id, chunk))
+                except asyncio.QueueFull:
+                    self._send_dropped += 1
+                    log.warning(
+                        f"serve: send queue full "
+                        f"({self.config.send_queue_size}); dropping "
+                        f"message to {container_id}"
+                    )
+                result = None
+            else:
+                result = self.watcher.send(container_id, chunk)
         return result
+
+    async def _send_loop(self) -> None:
+        queue = self._send_queue
+        if queue is None:
+            return
+        while True:
+            container_id, chunk = await queue.get()
+            watcher = self.watcher
+            if watcher is None:
+                continue
+            try:
+                watcher.send(container_id, chunk)
+            except Exception as e:
+                log.info(f"serve: send error: {e!r}")
 
     def get_channel(self, container_id: str) -> Channel | None:
         cached = self.cache.get_channel(container_id)
@@ -297,7 +368,17 @@ class Bot:
         return None
 
     def _now(self) -> float:
-        return float(self._clock())
+        return float(self._clock_obj.monotonic())
+
+    def health(self) -> Health:
+        """Current health: running flag and age of the last good poll."""
+        age = None
+        if self._last_poll_at is not None:
+            age = max(0.0, self._now() - self._last_poll_at)
+        healthy = bool(
+            self.running and age is not None and age <= 3.0 * self.config.poll_seconds
+        )
+        return Health(running=self.running, last_poll_age=age, healthy=healthy)
 
     def _cooldown_blocked(self, cmd: Command, user_id: str) -> float:
         if cmd.cooldown <= 0:
@@ -508,6 +589,93 @@ class Bot:
         self._presence_primed = True
         return events
 
+    async def _sleep(self, seconds: float) -> None:
+        """Sleep on the bot's clock, returning early once stop() is called."""
+        if seconds <= 0:
+            return
+        stopping = self._stopping
+        if stopping is None:
+            await self._clock_obj.sleep(seconds)
+            return
+        sleep_task = asyncio.ensure_future(self._clock_obj.sleep(seconds))
+        stop_task = asyncio.ensure_future(stopping.wait())
+        try:
+            await asyncio.wait(
+                {sleep_task, stop_task}, return_when=asyncio.FIRST_COMPLETED
+            )
+        finally:
+            sleep_task.cancel()
+            stop_task.cancel()
+            await asyncio.gather(sleep_task, stop_task, return_exceptions=True)
+        if sleep_task.done() and not sleep_task.cancelled():
+            exc = sleep_task.exception()
+            if exc is not None:
+                raise exc
+
+    async def _poll_loop(self) -> None:
+        watcher = self.watcher
+        if watcher is None:
+            return
+        while self.running:
+            try:
+                for message in watcher.poll_all():
+                    await self.dispatch(message)
+                self._last_poll_at = self._now()
+            except Exception as e:
+                log.info(f"serve: poll error: {e!r}")
+            await self.emit("on_tick", self)
+            await self._sleep(self.config.poll_seconds)
+
+    async def _rescan_loop(self) -> None:
+        while self.running:
+            await self._sleep(self.config.rescan_seconds)
+            if self.running:
+                self.rescan()
+
+    async def _presence_loop(self) -> None:
+        while self.running:
+            await self.poll_presence_once()
+            await self._sleep(self.config.poll_seconds)
+
+    async def _run_group(self, watch_voice: bool) -> None:
+        """Own every background loop in one TaskGroup (T3.4).
+
+        A failure in any loop cancels its siblings; nothing outlives
+        the group. The group also releases start() by setting the
+        stopping event on the way out, however it ends.
+        """
+        try:
+            async with asyncio.TaskGroup() as tg:
+                tg.create_task(self._poll_loop())
+                tg.create_task(self._send_loop())
+                if self.config.rescan_seconds > 0:
+                    tg.create_task(self._rescan_loop())
+                if watch_voice:
+                    tg.create_task(self._presence_loop())
+        finally:
+            if self._stopping is not None:
+                self._stopping.set()
+
+    def _install_signal_handlers(self) -> None:
+        self._signal_loop = asyncio.get_running_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                self._signal_loop.add_signal_handler(sig, self.stop)
+            except (NotImplementedError, RuntimeError, ValueError):
+                # Unix-only API: on Windows (or outside the main
+                # thread) run() still turns KeyboardInterrupt into a
+                # clean stop; SIGTERM has no fallback there.
+                pass
+
+    def _remove_signal_handlers(self) -> None:
+        loop = self._signal_loop
+        if loop is None:
+            return
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            with contextlib.suppress(NotImplementedError, RuntimeError, ValueError):
+                loop.remove_signal_handler(sig)
+        self._signal_loop = None
+
     async def start(self) -> None:
         self._ensure_help()
         if self._api is None:
@@ -518,7 +686,11 @@ class Bot:
                 token = load_token()
             if isinstance(token, SecretStr):
                 token = token.reveal()
-            self.api = RootApi(token)
+            self.api = RootApi(
+                token,
+                timeout=self.config.request_timeout,
+                record_dir=self.config.payload_dir,
+            )
         api = self.api
         self.self_id = api.self_id()
         self.communities, source = self.discover()
@@ -538,35 +710,64 @@ class Bot:
                 )
         await self.emit("on_ready", self)
         self.running = True
-        last_rescan = time.monotonic()
+        self._stop_requested = False
+        self._stopping = asyncio.Event()
+        self._last_poll_at = None
+        self._send_queue = asyncio.Queue(maxsize=self.config.send_queue_size)
+        self._install_signal_handlers()
         watch_voice = bool(
             self._events["on_voice_join"] or self._events["on_voice_leave"]
         )
-        watcher = self.watcher
+        group = asyncio.ensure_future(self._run_group(watch_voice))
         try:
-            while self.running:
-                try:
-                    for message in watcher.poll_all():
-                        await self.dispatch(message)
-                except Exception as e:
-                    log.info(f"serve: poll error: {e!r}")
-                await self.emit("on_tick", self)
-                if (
-                    self.config.rescan_seconds > 0
-                    and time.monotonic() - last_rescan >= self.config.rescan_seconds
-                ):
-                    self.rescan()
-                    last_rescan = time.monotonic()
-                if watch_voice:
-                    await self.poll_presence_once()
-                await asyncio.sleep(self.config.poll_seconds)
+            await self._stopping.wait()
         finally:
             self.running = False
+            group.cancel()
+            try:
+                await asyncio.wait_for(group, timeout=self.config.shutdown_timeout)
+            except TimeoutError:
+                log.warning(
+                    f"serve: shutdown timed out after "
+                    f"{self.config.shutdown_timeout:.1f}s; "
+                    f"background tasks abandoned"
+                )
+            except asyncio.CancelledError:
+                # start() itself was cancelled, or the group was: the
+                # cancellation keeps propagating after cleanup.
+                pass
+            except Exception as e:
+                log.info(f"serve: background task error: {e!r}")
+            self._remove_signal_handlers()
+            if self._send_queue is not None and not self._send_queue.empty():
+                log.info(
+                    f"serve: shutdown dropped {self._send_queue.qsize()} "
+                    f"queued message(s)"
+                )
+            self._send_queue = None
+            if self.watcher is not None:
+                close = getattr(self.watcher, "close", None)
+                if callable(close):
+                    close()
             await self.emit("on_shutdown", self)
 
     def stop(self) -> None:
         self.running = False
+        self._stop_requested = True
+        if self._stopping is not None:
+            self._stopping.set()
 
     def run(self) -> None:
-        with contextlib.suppress(KeyboardInterrupt):
+        """Run the bot until stopped.
+
+        A missing or invalid configuration is a startup failure: it is
+        printed as one clear line and exits non-zero, not a traceback.
+        KeyboardInterrupt stays a clean, silent stop.
+        """
+        try:
             asyncio.run(self.start())
+        except KeyboardInterrupt:
+            pass
+        except ConfigError as e:
+            print(f"rootbot: cannot start: {e}", file=sys.stderr)
+            raise SystemExit(1) from e

@@ -1,9 +1,9 @@
 import logging
-import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
+from rootbot.clock import Clock, monotonic_of
 from rootbot.logging import get_logger
 
 if TYPE_CHECKING:
@@ -37,10 +37,10 @@ def logging_middleware(logger: logging.Logger | None = None) -> Middleware:
 def rate_limit_middleware(
     limit: int = 5,
     per_seconds: float = 60.0,
-    clock: Callable[[], float] | None = None,
+    clock: Clock | Callable[[], float] | None = None,
     reply: str | None = None,
 ) -> Middleware:
-    now = clock or time.monotonic
+    now = monotonic_of(clock)
     buckets: dict[tuple[str, str], deque[float]] = {}
 
     async def middleware(ctx: "Context", nxt: NextFn) -> object:
