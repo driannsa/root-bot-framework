@@ -1,0 +1,7 @@
+title = "gitleaks config for rootbot-framework"
+
+# The Phase 2 config tests set a deliberately fake token as a fixture.
+# That exact fake value is allowlisted; everything else still scans.
+[allowlist]
+description = "Fake token used as a test fixture in tests/test_phase2.py"
+regexes = ["tok-for-phase2"]
