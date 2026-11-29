@@ -2,13 +2,13 @@ import asyncio
 import contextlib
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, replace
+from typing import Any, overload
 
 from rootbot.cache import EntityCache
 from rootbot.chat import ChatWatcher
 from rootbot.client import RootApi
-from rootbot.config import BotConfig
+from rootbot.config import BotConfig, SecretStr
 from rootbot.converters import parse_bool, parse_duration, parse_float, parse_int
 from rootbot.errors import ConfigError, ConversionError
 from rootbot.logging import get_logger
@@ -129,16 +129,31 @@ class Bot:
     def api(self, value: RootApi | None) -> None:
         self._api = value
 
+    @overload
+    def command(self, name: HandlerFn) -> HandlerFn: ...
+
+    @overload
     def command(
         self,
-        name: str | Callable[..., Any] | None = None,
+        name: str | None = None,
         *,
         brief: str = "",
         usage: str = "",
         cooldown: float = 0.0,
         aliases: tuple[str, ...] = (),
         owner_only: bool = False,
-    ) -> Callable[..., Any]:
+    ) -> Callable[[HandlerFn], HandlerFn]: ...
+
+    def command(
+        self,
+        name: str | HandlerFn | None = None,
+        *,
+        brief: str = "",
+        usage: str = "",
+        cooldown: float = 0.0,
+        aliases: tuple[str, ...] = (),
+        owner_only: bool = False,
+    ) -> Any:
         if callable(name):
             fn = name
             self._register_command(fn.__name__, fn, "", "", 0.0, (), False)
@@ -478,8 +493,7 @@ class Bot:
                 for member in members:
                     if member.user_id == self.self_id:
                         continue
-                    member.channel_id = channel.id
-                    member.community_id = cid
+                    member = replace(member, channel_id=channel.id, community_id=cid)
                     current[(cid, channel.id, member.user_id)] = member
         if primed:
             for key, member in current.items():
@@ -502,6 +516,8 @@ class Bot:
                 from rootbot.config import load_token
 
                 token = load_token()
+            if isinstance(token, SecretStr):
+                token = token.reveal()
             self.api = RootApi(token)
         api = self.api
         self.self_id = api.self_id()
