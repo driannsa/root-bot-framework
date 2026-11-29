@@ -1366,3 +1366,345 @@ def test_music_reload_refused_because_not_configured():
         assert "play" in bot.commands
 
     asyncio.run(scenario())
+
+
+# --- PR review fix package -------------------------------------------------
+#
+# Purge scope made explicit (the plugin's root package plus a
+# declared list), spawn hygiene (exceptions logged, finished tasks
+# dropped, bounded cancellation with a survivor warning), specifier
+# evaluation with prereleases, and the help fallback when the
+# help-providing plugin is disabled in a community.
+
+import contextlib
+import logging
+
+from examples.musicbot.musicbot import HELP_TEXT
+from rootbot.plugins import check_framework_specifier
+
+
+def _collect_plugin_log(name):
+    """Attach a collecting handler to a plugin's logger.
+
+    Framework loggers do not propagate (rootbot.logging), so caplog
+    cannot see plugin records; attach to the named logger directly.
+    Returns (records, detach).
+    """
+    records = []
+
+    class _Handler(logging.Handler):
+        def emit(self, record):
+            records.append(record)
+
+    logger = logging.getLogger(f"rootbot.plugin.{name}")
+    handler = _Handler()
+    logger.addHandler(handler)
+
+    def detach():
+        logger.removeHandler(handler)
+
+    return records, detach
+
+
+# --- Purge scope: root package plus declared modules (item 1) --------------
+
+_SIBLING_IMPL = """
+import __HELPER__
+
+
+class _Plugin:
+    name = "__NAME__"
+    version = "1.0.0"
+    api_version = 1
+    requires_framework = ">=0.2,<0.4"
+    dependencies = ()
+
+    async def setup(self, ctx):
+        __HELPER__.count += 1
+
+        @ctx.command("__NAME__count")
+        async def _count(c):
+            await c.reply(f"sib {__HELPER__.count}")
+
+    async def teardown(self, ctx):
+        pass
+
+
+PLUGIN = _Plugin()
+"""
+
+
+def _write_sibling_package(tmp_path, package, helper, name):
+    (tmp_path / f"{helper}.py").write_text("count = 0\n", encoding="utf-8")
+    pkg = tmp_path / package
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text(
+        f"from {package}.impl import PLUGIN\n", encoding="utf-8"
+    )
+    impl = _SIBLING_IMPL.replace("__HELPER__", helper).replace("__NAME__", name)
+    (pkg / "impl.py").write_text(impl, encoding="utf-8")
+
+
+def test_reload_purges_sibling_module_declared_in_config(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(tmp_path))
+    _write_sibling_package(tmp_path, "sibpkg", "sibhelper", "sibplug")
+
+    async def scenario():
+        bot, _api = wired_bot(
+            plugins=[{"module": "sibpkg", "purge_modules": ["sibhelper"]}]
+        )
+        await bot.load_config_plugins()
+        assert await bot.dispatch(msg("!sibplugcount", mid="a"))
+        assert replies(bot) == ["sib 1"]
+        old_helper = sys.modules["sibhelper"]
+        await bot.reload_plugin("sibplug")
+        # The declared sibling was purged with the plugin: a fresh
+        # module, its counter restarted, setup counted from zero.
+        assert sys.modules["sibhelper"] is not old_helper
+        assert await bot.dispatch(msg("!sibplugcount", mid="b"))
+        assert replies(bot)[-1] == "sib 1"
+
+    asyncio.run(scenario())
+
+
+def test_reload_keeps_sibling_module_not_declared(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(tmp_path))
+    _write_sibling_package(tmp_path, "sibpkg2", "sibhelper2", "sibplug2")
+
+    async def scenario():
+        bot, _api = wired_bot(plugins=["sibpkg2"])
+        await bot.load_config_plugins()
+        assert await bot.dispatch(msg("!sibplug2count", mid="a"))
+        assert replies(bot) == ["sib 1"]
+        old_helper = sys.modules["sibhelper2"]
+        await bot.reload_plugin("sibplug2")
+        # Not declared, not under the plugin's root package: the
+        # sibling keeps its module and its state across the reload.
+        assert sys.modules["sibhelper2"] is old_helper
+        assert await bot.dispatch(msg("!sibplug2count", mid="b"))
+        assert replies(bot)[-1] == "sib 2"
+
+    asyncio.run(scenario())
+
+
+_STATE_IMPL = """
+import __PKG__.state as state
+
+
+class _Plugin:
+    name = "__NAME__"
+    version = "1.0.0"
+    api_version = 1
+    requires_framework = ">=0.2,<0.4"
+    dependencies = ()
+
+    async def setup(self, ctx):
+        state.count += 1
+
+        @ctx.command("__NAME__count")
+        async def _count(c):
+            await c.reply(f"count {state.count}")
+
+    async def teardown(self, ctx):
+        pass
+
+
+PLUGIN = _Plugin()
+"""
+
+
+def _write_state_package(tmp_path, package, name):
+    pkg = tmp_path / package
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text(
+        f"from {package}.impl import PLUGIN\n", encoding="utf-8"
+    )
+    (pkg / "state.py").write_text("count = 0\n", encoding="utf-8")
+    impl = _STATE_IMPL.replace("__PKG__", package).replace("__NAME__", name)
+    (pkg / "impl.py").write_text(impl, encoding="utf-8")
+
+
+def test_reload_purge_never_touches_lookalike_package(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(tmp_path))
+    _write_state_package(tmp_path, "music", "music")
+    _write_state_package(tmp_path, "musicbox", "musicbox")
+
+    async def scenario():
+        bot, _api = wired_bot(plugins=["music", "musicbox"])
+        await bot.load_config_plugins()
+        assert await bot.dispatch(msg("!musiccount", mid="a"))
+        assert await bot.dispatch(msg("!musicboxcount", mid="b"))
+        old_music_state = sys.modules["music.state"]
+        old_box = sys.modules["musicbox"]
+        old_box_state = sys.modules["musicbox.state"]
+        await bot.reload_plugin("music")
+        # The reloaded plugin's own tree was purged and re-imported.
+        assert sys.modules["music.state"] is not old_music_state
+        # The lookalike package was never touched: purge matching
+        # is on package boundaries (exact name or name + ".").
+        assert sys.modules["musicbox"] is old_box
+        assert sys.modules["musicbox.state"] is old_box_state
+        assert await bot.dispatch(msg("!musiccount", mid="c"))
+        assert replies(bot)[-1] == "count 1"
+        assert await bot.dispatch(msg("!musicboxcount", mid="d"))
+        assert replies(bot)[-1] == "count 1"
+
+    asyncio.run(scenario())
+
+
+def test_config_plugin_dict_entry_validation():
+    BotConfig(plugins=[{"module": "sibpkg", "purge_modules": ["sibhelper"]}]).validate()
+    BotConfig(plugins=[{"module": "sibpkg"}]).validate()
+    with pytest.raises(ConfigError, match="purge_modules"):
+        BotConfig(
+            plugins=[{"module": "sibpkg", "purge_modules": ["not a module"]}]
+        ).validate()
+    with pytest.raises(ConfigError, match="purge_modules"):
+        BotConfig(
+            plugins=[{"module": "sibpkg", "purge_modules": "sibhelper"}]
+        ).validate()
+    with pytest.raises(ConfigError, match="module"):
+        BotConfig(plugins=[{"purge_modules": ["sibhelper"]}]).validate()
+    with pytest.raises(ConfigError, match="module"):
+        BotConfig(plugins=[{"module": "not a module"}]).validate()
+
+
+# --- Spawn hygiene (item 2) -------------------------------------------------
+
+
+def test_plugin_task_cancel_timeout_validated():
+    with pytest.raises(ConfigError, match="plugin_task_cancel_timeout"):
+        BotConfig(plugin_task_cancel_timeout=0).validate()
+    with pytest.raises(ConfigError, match="plugin_task_cancel_timeout"):
+        BotConfig(plugin_task_cancel_timeout=-1).validate()
+
+
+def test_spawned_task_exception_is_logged():
+    async def scenario():
+        bot, _api = wired_bot()
+
+        async def hook(plugin, ctx):
+            async def boom():
+                raise RuntimeError("spawn boom")
+
+            plugin.spawned = ctx.spawn(boom())
+
+        plugin = SimplePlugin("noisy", setup_hook=hook)
+        records, detach = _collect_plugin_log("noisy")
+        try:
+            await bot.load_plugin(plugin)
+            await _pump(10)
+        finally:
+            detach()
+        errors = [r for r in records if r.levelno >= logging.ERROR]
+        assert any("spawn boom" in r.getMessage() for r in errors)
+        # The bot keeps running: the plugin's command still answers.
+        assert await bot.dispatch(msg("!noisycmd"))
+        assert replies(bot) == ["noisy ok"]
+
+    asyncio.run(scenario())
+
+
+def test_finished_spawned_tasks_leave_the_tracked_set():
+    async def scenario():
+        bot, _api = wired_bot()
+
+        async def hook(plugin, ctx):
+            plugin.spawned = [ctx.spawn(asyncio.sleep(0)) for _ in range(3)]
+
+        plugin = SimplePlugin("shortlived", setup_hook=hook)
+        await bot.load_plugin(plugin)
+        await _pump(10)
+        assert all(task.done() for task in plugin.spawned)
+        assert bot._plugins["shortlived"].tasks == set()
+
+    asyncio.run(scenario())
+
+
+def test_unload_task_ignoring_cancellation_times_out_and_warns():
+    async def scenario():
+        bot, _api = wired_bot(plugin_task_cancel_timeout=0.1)
+
+        async def stubborn():
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.sleep(60)
+            await asyncio.sleep(60)
+
+        async def hook(plugin, ctx):
+            plugin.spawned = ctx.spawn(stubborn())
+
+        plugin = SimplePlugin("stubborn", setup_hook=hook)
+        records, detach = _collect_plugin_log("stubborn")
+        try:
+            await bot.load_plugin(plugin)
+            task = plugin.spawned
+            # Let the task reach its sleep: a cancel delivered
+            # before the first step lands before the try block and
+            # no task could survive it, which is not the case under
+            # test (a running task that swallows the cancel).
+            await _pump()
+            # The unload must not hang on the surviving task.
+            await asyncio.wait_for(bot.unload_plugin("stubborn"), timeout=5)
+        finally:
+            detach()
+        assert bot.plugin_info("stubborn") is None
+        assert not task.done()  # it survived the bounded cancellation
+        warnings = [r for r in records if r.levelno >= logging.WARNING]
+        assert any("stubborn" in r.getMessage() for r in warnings)
+        # Cleanup: a second cancel kills it for real.
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        assert task.cancelled()
+
+    asyncio.run(scenario())
+
+
+# --- Specifier prereleases (item 4) -----------------------------------------
+
+
+def test_prerelease_framework_version_accepted(monkeypatch):
+    # Direct: a prerelease framework version inside the range is
+    # not spuriously rejected; evaluation uses prereleases=True.
+    check_framework_specifier("p", ">=0.2,<0.4", "0.3.0a1")
+    with pytest.raises(PluginVersionError):
+        check_framework_specifier("p", ">=0.4", "0.3.0a1")
+
+    async def scenario():
+        bot, _api = wired_bot()
+        await bot.load_plugin(SimplePlugin("preplug", spec=">=0.2,<0.4"))
+        assert bot.plugin_info("preplug").state is PluginState.LOADED
+
+    monkeypatch.setattr("rootbot.__version__", "0.3.0a1")
+    asyncio.run(scenario())
+
+
+# --- Help fallback (item 7) ---------------------------------------------------
+
+
+def test_help_falls_back_when_music_plugin_disabled():
+    async def scenario():
+        bot = _make_serve_bot()
+        bot.set_settings(CA, CommunitySettings(disabled_plugins=frozenset({"music"})))
+
+        def smsg(content, community=CA, container=TA, mid="h1"):
+            return {
+                "id": mid,
+                "user_id": USER,
+                "user_name": "User",
+                "content": content,
+                "container_id": container,
+                "community_id": community,
+            }
+
+        # Disabled community: the framework's own help answers, not
+        # silence, not a refusal, and not the music HELP_TEXT.
+        assert await bot.dispatch(smsg("!help", mid="h1"))
+        text = replies(bot)[-1]
+        assert text.startswith("Available commands:")
+        assert HELP_TEXT not in text
+
+        # Enabled community: the music plugin's help still wins.
+        assert await bot.dispatch(smsg("!help", community=CB, container=TB, mid="h2"))
+        assert replies(bot)[-1] == HELP_TEXT
+
+    asyncio.run(scenario())
