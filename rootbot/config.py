@@ -122,7 +122,7 @@ class BotConfig:
     plugin_voice_timeout: float = 15.0
     # SSRF policy for plugin voice URLs (Std §4): play_url never
     # hands a URL to ffmpeg; the framework fetches it through the
-    # validating fetcher (rootbot.urlfetch) and pipes the bytes.
+    # validating fetcher (rootbot.voice.fetch) and pipes the bytes.
     # allow_private_hosts lists hostnames exempt from the
     # public-address rule (their addresses are still resolved and
     # pinned, never re-resolved); empty means no exemptions.

@@ -33,7 +33,7 @@ from rootbot.errors import (
 )
 from rootbot.settings import CommunitySettings
 from rootbot.testing import FakeClock, FakePlayer, FakeRootApi, fake_voice_member
-from rootbot.urlfetch import FetchPipe, FetchPolicy, UrlFetch
+from rootbot.voice.fetch import FetchPipe, FetchPolicy, UrlFetch
 from rootbot.voice.player import pipe_to_pcm_args
 from rootbot.voice.session import FinishReason, PlaybackState, VoiceEvent
 

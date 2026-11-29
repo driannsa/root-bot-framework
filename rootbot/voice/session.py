@@ -91,7 +91,7 @@ class VoicePlayer(VoiceSession, Protocol):
 
     A URL is opened through :meth:`open_url_stream`, never by
     handing it to ffmpeg: the implementation fetches it through
-    the validating fetcher (``rootbot.urlfetch``) and returns the
+    the validating fetcher (``rootbot.voice.fetch``) and returns the
     conversion process plus the fetch pipe that owns the fetch
     task (None when the implementation opened the bytes itself,
     e.g. a provider locator resolved by a subprocess). The caller

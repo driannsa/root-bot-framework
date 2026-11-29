@@ -23,7 +23,7 @@ sys.modules.setdefault("livekit", types.ModuleType("livekit"))
 sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
 
 from rootbot.errors import VoicePlaybackError, VoiceUrlRejectedError
-from rootbot.urlfetch import (
+from rootbot.voice.fetch import (
     FetchPipe,
     FetchPolicy,
     UrlFetch,
