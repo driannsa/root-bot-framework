@@ -69,6 +69,14 @@ class BotConfig:
     send_queue_size: int = 100
     max_inflight_dispatches: int = 32
     max_pending_asks_per_user: int = 1
+    # Plugin lifecycle bounds (Std §4): a plugin's setup must finish
+    # within plugin_setup_timeout seconds and its teardown within
+    # plugin_teardown_timeout, or the load/unload fails with
+    # PluginTimeoutError instead of hanging the bot. Real time, not
+    # the bot Clock: these bound hung operator code, the same reason
+    # shutdown_timeout is a real-time bound.
+    plugin_setup_timeout: float = 30.0
+    plugin_teardown_timeout: float = 10.0
     payload_dir: str | None = None
     owner_id: str | None = None
     auto_help: bool = True
@@ -113,12 +121,18 @@ class BotConfig:
             "rescan_seconds",
             "request_timeout",
             "shutdown_timeout",
+            "plugin_setup_timeout",
+            "plugin_teardown_timeout",
         ):
             value = getattr(self, key)
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise ConfigError(f"{key} must be a number, got {_type_name(value)}")
         if self.poll_seconds <= 0:
             raise ConfigError("poll_seconds must be positive")
+        if self.plugin_setup_timeout <= 0:
+            raise ConfigError("plugin_setup_timeout must be positive")
+        if self.plugin_teardown_timeout <= 0:
+            raise ConfigError("plugin_teardown_timeout must be positive")
         if self.rescan_seconds < 0:
             raise ConfigError("rescan_seconds must not be negative")
         if self.request_timeout <= 0:
@@ -233,6 +247,8 @@ def load_config(env_file: str | None = None, json_file: str | None = None) -> Bo
         "request_timeout",
         "shutdown_timeout",
         "send_queue_size",
+        "plugin_setup_timeout",
+        "plugin_teardown_timeout",
         "payload_dir",
         "owner_id",
         "auto_help",
