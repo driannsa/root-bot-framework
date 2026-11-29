@@ -4,10 +4,17 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from rootbot import wire
-from rootbot.errors import APIError, AuthError, NotFoundError
+from rootbot.errors import (
+    APIError,
+    AuthError,
+    NetworkError,
+    NotFoundError,
+    ProtocolError,
+    RateLimitError,
+)
 
 __all__ = ["RetryPolicy", "RootApi"]
 from rootbot.logging import get_logger, register_secret
@@ -35,16 +42,32 @@ def _payload_logging() -> bool:
     return os.environ.get("ROOTBOT_LOG_PAYLOADS", "") not in ("", "0")
 
 
+_skipped_payload_kinds: set[str] = set()
+
+
+def _note_skipped(kind: str) -> None:
+    """Log an unrecognised payload once per kind, at debug level (T2.1)."""
+    if kind not in _skipped_payload_kinds:
+        _skipped_payload_kinds.add(kind)
+        log.debug(f"skipping unrecognised payload in {kind}")
+
+
 def _parse_message(pkt: bytes, container_id: str) -> Message | None:
-    msg = Message(id="", container_id=container_id)
+    msg_id = ""
+    user_id: str | None = None
+    content: str | None = None
     for mnum, mv in wire.try_parse(pkt) or []:
         if mnum == 6 and isinstance(mv, bytes):
-            msg.id = wire.parse_guid(mv) or ""
+            msg_id = wire.parse_guid(mv) or ""
         elif mnum == 5 and isinstance(mv, bytes):
-            msg.user_id = wire.parse_guid(mv)
+            user_id = wire.parse_guid(mv)
         elif mnum == 10 and isinstance(mv, bytes):
-            msg.content = mv.decode("utf-8", "replace")
-    return msg if msg.id else None
+            content = mv.decode("utf-8", "replace")
+    if not msg_id:
+        return None
+    return Message(
+        id=msg_id, user_id=user_id, content=content, container_id=container_id
+    )
 
 
 class RootApi:
@@ -83,7 +106,12 @@ class RootApi:
                         f"api payload: {service}/{method} "
                         f"{len(body)} bytes {body[:96].hex()}"
                     )
-                return wire.grpc_deframe(body)
+                deframed = wire.grpc_deframe(body)
+                if body and deframed is None:
+                    raise ProtocolError(
+                        f"{service}/{method} failed: undecodable response"
+                    )
+                return deframed
             except urllib.error.HTTPError as e:
                 message = f"{service}/{method} failed: HTTP {e.code}"
                 if e.code in (401, 403):
@@ -93,13 +121,17 @@ class RootApi:
                         message, status=e.code, service=service, method=method
                     ) from e
                 if e.code not in TRANSIENT_STATUS or attempt >= self.retry.max_attempts:
+                    if e.code == 429:
+                        raise RateLimitError(
+                            message, status=e.code, service=service, method=method
+                        ) from e
                     raise APIError(
                         message, status=e.code, service=service, method=method
                     ) from e
                 reason = f"HTTP {e.code}"
             except urllib.error.URLError as e:
                 if attempt >= self.retry.max_attempts:
-                    raise APIError(
+                    raise NetworkError(
                         f"{service}/{method} failed: {e.reason}",
                         service=service,
                         method=method,
@@ -131,16 +163,24 @@ class RootApi:
             for mnum, mv in wire.try_parse(v) or []:
                 if mnum != 10 or not isinstance(mv, bytes):
                     continue
-                comm = Community(id="")
+                comm_id = ""
+                default_channel_id: str | None = None
+                name: str | None = None
                 for fnum, fv in wire.try_parse(mv) or []:
                     if fnum == 3 and isinstance(fv, bytes):
-                        comm.id = wire.parse_guid(fv) or ""
+                        comm_id = wire.parse_guid(fv) or ""
                     elif fnum == 5 and isinstance(fv, bytes):
-                        comm.default_channel_id = wire.parse_guid(fv)
+                        default_channel_id = wire.parse_guid(fv)
                     elif fnum == 6 and isinstance(fv, bytes):
-                        comm.name = fv.decode("utf-8", "replace")
-                if comm.id:
-                    communities.append(comm)
+                        name = fv.decode("utf-8", "replace")
+                if comm_id:
+                    communities.append(
+                        Community(
+                            id=comm_id,
+                            name=name,
+                            default_channel_id=default_channel_id,
+                        )
+                    )
         return communities
 
     def list_channels(self, community_id: str) -> list[Channel]:
@@ -153,22 +193,33 @@ class RootApi:
             for gnum, gv in wire.try_parse(v) or []:
                 if gnum != 15 or not isinstance(gv, bytes):
                     continue
-                ch = Channel(id="", community_id=community_id)
+                ch_id = ""
+                ch_name: str | None = None
+                ch_type: int | None = None
+                members: list[str] = []
                 for cnum, cv in wire.try_parse(gv) or []:
                     if cnum == 12 and isinstance(cv, bytes):
-                        ch.id = wire.parse_guid(cv) or ""
+                        ch_id = wire.parse_guid(cv) or ""
                     elif cnum == 13 and isinstance(cv, bytes):
-                        ch.name = cv.decode("utf-8", "replace")
+                        ch_name = cv.decode("utf-8", "replace")
                     elif cnum == 16 and isinstance(cv, int):
-                        ch.type = cv
+                        ch_type = cv
                     elif cnum == 23 and isinstance(cv, bytes):
                         for mnum, mv in wire.try_parse(cv) or []:
                             if mnum == 5 and isinstance(mv, bytes):
                                 uid = wire.parse_guid(mv)
                                 if uid:
-                                    ch.members.append(uid)
-                if ch.id:
-                    channels.append(ch)
+                                    members.append(uid)
+                if ch_id:
+                    channels.append(
+                        Channel(
+                            id=ch_id,
+                            name=ch_name,
+                            type=ch_type,
+                            members=members,
+                            community_id=community_id,
+                        )
+                    )
         return channels
 
     def webrtc_members(self, community_id: str, container_id: str) -> list[str]:
@@ -185,22 +236,34 @@ class RootApi:
         for num, v in wire.try_parse(resp or b"") or []:
             if num != 11 or not isinstance(v, bytes):
                 continue
-            member = VoiceMember(
-                user_id="", channel_id=container_id, community_id=community_id
-            )
+            user_id = ""
+            is_muted = False
+            is_deafened = False
+            is_screen = False
+            is_video = False
             for mnum, mv in wire.try_parse(v) or []:
                 if mnum == 4 and isinstance(mv, bytes):
-                    member.user_id = wire.parse_guid(mv) or ""
+                    user_id = wire.parse_guid(mv) or ""
                 elif mnum == 6 and isinstance(mv, int):
-                    member.is_muted = bool(mv)
+                    is_muted = bool(mv)
                 elif mnum == 8 and isinstance(mv, int):
-                    member.is_deafened = bool(mv)
+                    is_deafened = bool(mv)
                 elif mnum == 11 and isinstance(mv, int):
-                    member.is_screen = bool(mv)
+                    is_screen = bool(mv)
                 elif mnum == 12 and isinstance(mv, int):
-                    member.is_video = bool(mv)
-            if member.user_id:
-                members.append(member)
+                    is_video = bool(mv)
+            if user_id:
+                members.append(
+                    VoiceMember(
+                        user_id=user_id,
+                        channel_id=container_id,
+                        community_id=community_id,
+                        is_muted=is_muted,
+                        is_deafened=is_deafened,
+                        is_video=is_video,
+                        is_screen=is_screen,
+                    )
+                )
         return members
 
     def list_messages(
@@ -242,10 +305,16 @@ class RootApi:
                             names[uid] = name
             for pkt in raw:
                 msg = _parse_message(pkt, container_id)
-                if msg:
-                    msg.community_id = community_id
-                    msg.user_name = names.get(msg.user_id or "")
-                    messages.append(msg)
+                if msg is None:
+                    _note_skipped("list_messages")
+                    continue
+                messages.append(
+                    replace(
+                        msg,
+                        community_id=community_id,
+                        user_name=names.get(msg.user_id or ""),
+                    )
+                )
         return messages
 
     def send_message(
@@ -315,9 +384,10 @@ class RootApi:
                 if cnum != 11 or not isinstance(cv, bytes):
                     continue
                 msg = _parse_message(cv, container_id)
-                if msg:
-                    msg.community_id = community_id
-                    pins.append(msg)
+                if msg is None:
+                    _note_skipped("list_pins")
+                    continue
+                pins.append(replace(msg, community_id=community_id))
         return pins
 
     def session_create(

@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import Any
 
 from rootbot.client import RootApi
@@ -8,9 +9,7 @@ def _as_message(
     raw: Message | dict[str, Any], container_id: str, community_id: str
 ) -> Message:
     msg = raw if isinstance(raw, Message) else Message.from_dict(raw)
-    msg.container_id = container_id
-    msg.community_id = community_id
-    return msg
+    return replace(msg, container_id=container_id, community_id=community_id)
 
 
 class ChatWatcher:
