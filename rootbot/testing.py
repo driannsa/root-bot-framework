@@ -11,7 +11,7 @@ tests use.
 
 import asyncio
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 from rootbot.core.models import Channel, Community, Message, Track, VoiceMember
 from rootbot.plugins import VoiceConnection
@@ -369,7 +369,9 @@ async def wait_until(
     silently returning a falsy answer a caller might ignore.
     """
     is_set = getattr(condition, "is_set", None)
-    check = is_set if callable(is_set) else condition
+    check: Callable[[], bool] = (
+        is_set if callable(is_set) else cast(Callable[[], bool], condition)
+    )
     for _ in range(budget):
         for _ in range(5):
             await asyncio.sleep(0)
