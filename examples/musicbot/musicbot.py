@@ -10,11 +10,17 @@ import time
 from rootbot.bot import Bot
 from rootbot.client import RetryPolicy, RootApi
 from rootbot.config import BotConfig, load_token
-from rootbot.errors import TokenMissingError
+from rootbot.errors import TokenMissingError, VoicePlaybackError
 from rootbot.models import Message
 from rootbot.music import Lavalink, clean_query, youtube_id
-from rootbot.voice import Player
-from rootbot.voiceio import PlaybackState, TrackProvider, require_ffmpeg
+from rootbot.plugins import VoiceConnection
+from rootbot.voice import Player as _BasePlayer
+from rootbot.voiceio import (
+    FinishReason,
+    PlaybackState,
+    TrackProvider,
+    require_ffmpeg,
+)
 
 lavalink: TrackProvider = Lavalink.from_env()
 
@@ -34,8 +40,41 @@ def open_stream(player, url, seek=0):
     return player.stream_ytdlp(url, seek=seek)
 
 
+class ServePlayer(_BasePlayer):
+    """The serve bot's player: provider streams behind stream_url.
+
+    The framework player's ``stream_url`` opens a URL with ffmpeg
+    directly, but a music track URL is a provider locator (a
+    YouTube page), not a media file. The serve player resolves it
+    the way the bot always has (see ``open_stream``): the Lavalink
+    stream endpoint when Lavalink is available, yt-dlp otherwise.
+    The plugin hands the connection the locator URL (and, as its
+    refresh callback, the same locator again): every (re)open
+    resolves it fresh.
+    """
+
+    def stream_url(self, url, seek=0):
+        return open_stream(self, url, seek=seek)
+
+
+# The player class the serve voice factory builds, and the class
+# main()'s smoke paths use. The example's test suites replace this
+# name with fakes; production uses ServePlayer.
+Player = ServePlayer
+
+
+def _serve_player_factory(url, jwt):
+    """The Bot voice_player_factory for the serve composition.
+
+    Reads the module-global ``Player`` at call time, so replacing
+    ``musicbot.Player`` (as the test suites do) changes what every
+    join and reconnect creates.
+    """
+    return Player(url, jwt)
+
+
 def _serialized(fn):
-    """Run a ServeBot command under the bot's queue lock.
+    """Run a music command under the plugin's queue lock.
 
     Queue mutations take effect in the order the commands were
     issued, and two mutations never interleave at an await. The
@@ -47,7 +86,7 @@ def _serialized(fn):
     a track is slow I/O and holding the lock across it serialized
     every later command behind the resolve (a !stop waited for a
     slow search). They resolve outside the lock instead and land
-    the enqueue through ServeBot._finish_play, guarded by the
+    the enqueue through MusicPlugin._finish_play, guarded by the
     queue generation that !stop and !clear bump.
     """
 
@@ -167,22 +206,87 @@ def smart_shuffle(items, avoid_first=None):
     return result
 
 
+class _BotDirectory:
+    """Read-only channel/presence directory for the plugin.
+
+    The PluginContext deliberately has no discovery surface, so
+    the serve composition hands the plugin this small read-only
+    view over the Bot it composed: the follow-me lookup needs a
+    community's voice channels, and it is a synchronous helper
+    (its callers run it in an executor), so it reads presence
+    synchronously too.
+    """
+
+    def __init__(self, bot):
+        self._bot = bot
+
+    def voice_channels(self, community_id):
+        comm = self._bot.communities.get(community_id) or {}
+        return [ch for ch in comm.get("channels", []) if ch.get("type") == 4]
+
+    def members(self, community_id, channel_id):
+        return self._bot._voice_members(community_id, channel_id)
+
+
+class _DashboardIO:
+    """The dashboard's channel to the bot's chat watcher.
+
+    DOCUMENTED EXCEPTION (guide, ADR-009): the pinned dashboard
+    keeps using the Bot-internal watcher path until a future
+    ``ctx.pin`` is approved. The dashboard adopts this bot's own
+    earlier message carrying the marker, which the ctx.edit
+    record (in-memory, per process) can never see, so it cannot
+    go through the PluginContext today. The serve composition
+    hands the plugin this bundle; everything else the plugin
+    does goes through its PluginContext.
+    """
+
+    def __init__(self, bot):
+        self._bot = bot
+
+    @property
+    def self_id(self):
+        return self._bot.self_id
+
+    def container_map(self):
+        return self._bot.container_map()
+
+    async def fetch(self, container_id, limit):
+        return await run_blocking(self._bot.watcher.fetch, container_id, limit)
+
+    async def send(self, container_id, text):
+        return await run_blocking(self._bot.watcher.send, container_id, text)
+
+    async def edit(self, container_id, message_id, text):
+        return await run_blocking(
+            self._bot.watcher.edit, container_id, message_id, text
+        )
+
+    async def pin(self, container_id, message_id):
+        return await run_blocking(self._bot.watcher.pin, container_id, message_id)
+
+
 class MusicPlugin:
     """The music bot as a plugin (Std section 4).
 
-    ServeBot is assembled by loading this plugin through the
-    framework's plugin contract, so everything it registers is
-    attributed to "music": it can be inspected, disabled per
-    community, and unloaded, exactly like any other plugin. The
-    plugin is constructed with the ServeBot it assembles: under
-    contract v2 a plugin's lifecycle methods receive only the
-    narrow PluginContext, so a first-party assembly plugin holds
-    its host directly.
+    All of the music state lives here, in the plugin. Everything
+    it registers goes through its PluginContext, its voice goes
+    through ``ctx.voice`` (join, play, pause, stop, leave), and
+    its background work runs through ``ctx.spawn``. The serve
+    entrypoint composes a plain Bot and loads this plugin into
+    it: the plugin neither subclasses nor holds the Bot.
+
+    Two constructor-injected bundles are the documented
+    exceptions: the channel directory (the context has no
+    discovery surface; follow-me needs a community's voice
+    channels) and the dashboard IO (the pinned dashboard keeps
+    the Bot-internal watcher path until ``ctx.pin`` is approved;
+    see the guide and ADR-009).
 
     Teardown follows the owner's reload decision (2026-11-29):
     stop playback, leave voice, and leave no tasks behind. The
-    framework removes the plugin's handlers; teardown stops the
-    playback machinery the bot itself owns.
+    framework removes the plugin's handlers and sweeps any voice
+    connection the plugin still holds.
     """
 
     name = "music"
@@ -191,51 +295,16 @@ class MusicPlugin:
     requires_framework = ">=0.2,<0.3"
     dependencies = ()
 
-    def __init__(self, host):
-        self._host = host
-
-    async def setup(self, ctx):
-        self._host._register_framework(ctx)
-
-    async def teardown(self, ctx):
-        bot = self._host
-        bot.interrupted = True
-        if bot.player is not None:
-            bot.player.stop_current()
-        # The playback loop's exit path leaves voice itself when
-        # leave_now is set; without it, it would schedule an idle
-        # leave and linger as a task after the plugin is gone.
-        bot.leave_now = True
-        bot.cancel_idle()
-        if bot._reconnect_task is not None:
-            bot._reconnect_task.cancel()
-            bot._reconnect_task = None
-        play_task = bot.play_task
-        if play_task is not None:
-            play_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await play_task
-        await bot.leave_voice()
-        bot.current = None
-        bot.picks.clear()
-
-
-class ServeBot(Bot):
-    def __init__(self, api, cfg):
-        super().__init__(
-            api=api,
-            config=BotConfig(
-                prefix="!",
-                community_id=cfg.get("community_id"),
-                container_id=cfg.get("container_id"),
-                communities=cfg.get("communities") or [],
-            ),
-        )
+    def __init__(self, cfg, *, directory, dashboard):
         self.cfg = cfg
+        self._directory = directory
+        self._dashboard = dashboard
+        self._ctx = None
         self.queue = []
-        self.player = None
+        self._conn = None
         self.current = None
         self.play_task = None
+        self.voice_container = None
         self.voice_community = None
         self.loop_mode = "off"
         self.volume = 100
@@ -243,7 +312,6 @@ class ServeBot(Bot):
         self.leave_now = False
         self.picks = {}
         self.idle_task = None
-        self.voice_container = None
         self.pending_voice = None
         self.autoplay = False
         self.history = []
@@ -259,104 +327,149 @@ class ServeBot(Bot):
         self._queue_lock = None
         self._queue_lock_loop = None
         self._queue_generation = 0
-        # The bot is assembled through the plugin contract: loading
-        # MusicPlugin runs the registration with "music" as the
-        # attribution scope. Its setup is registration-only
-        # bookkeeping through the PluginContext, so the sync loader
-        # can drive the (async-only) setup during __init__, before
-        # any event loop exists.
-        self._load_plugin_sync(MusicPlugin(self))
 
-    def _register_framework(self, fw):
-        # fw is the MusicPlugin's PluginContext: every registration
-        # below is attributed to "music" by the framework.
+    @property
+    def player(self):
+        """The current connection's player, or None.
 
-        @fw.event
+        A diagnostic seam for this example's own test suites: the
+        framework facade deliberately exposes no player object,
+        and the plugin's engine never uses this property; it
+        reads the connection's plain values (state, position,
+        dropped, connected) instead.
+        """
+        return self._conn._player if self._conn is not None else None
+
+    @player.setter
+    def player(self, value):
+        # Test seam (as above): installing a player directly
+        # wraps it in a connection, so the engine sees exactly
+        # the state it would have had after a join.
+        if value is None:
+            self._conn = None
+            return
+        self._conn = VoiceConnection(
+            self._ctx._bot,
+            self.name,
+            self.voice_community or self.cfg.get("community_id"),
+            self.voice_container or self.cfg.get("container_id"),
+            value,
+        )
+
+    async def setup(self, ctx):
+        # Registration only: everything below is synchronous
+        # bookkeeping through the PluginContext, attributed to
+        # "music" by the framework, so the serve composition can
+        # load the plugin before any event loop exists.
+        self._ctx = ctx
+
+        @ctx.event
         async def on_ready(bot):
             await self.setup_dashboard()
 
-        @fw.event
+        @ctx.event
         async def on_tick(bot):
             await self.refresh_dashboard()
             await self.voice_watchdog()
 
-        @fw.event
+        @ctx.event
         async def on_message(message):
             text = (message.content or "").strip()
             if len(text) == 1 and text.isdigit():
                 if await self.gate(message):
                     await self.handle_pick(message, text)
 
-        @fw.before_dispatch
+        @ctx.before_dispatch
         async def _gate(ctx):
             return await self.gate(ctx.message)
 
-        @fw.after_dispatch
+        @ctx.after_dispatch
         async def _dashboard(ctx):
             await self.refresh_dashboard()
 
-        @fw.command("ping")
+        @ctx.command("ping")
         async def _ping(ctx):
             await ctx.reply("pong")
 
-        @fw.command("help")
+        @ctx.command("help")
         async def _help(ctx):
             await ctx.reply(HELP_TEXT)
 
-        @fw.command("play")
+        @ctx.command("play")
         async def _play(ctx):
             await self.cmd_play(ctx.message, ctx.args)
 
-        @fw.command("pause")
+        @ctx.command("pause")
         async def _pause(ctx):
             await self.cmd_pause(ctx.message)
 
-        @fw.command("resume")
+        @ctx.command("resume")
         async def _resume(ctx):
             await self.cmd_resume(ctx.message)
 
-        @fw.command("skip")
+        @ctx.command("skip")
         async def _skip(ctx):
             await self.cmd_skip(ctx.message)
 
-        @fw.command("stop")
+        @ctx.command("stop")
         async def _stop(ctx):
             await self.cmd_stop(ctx.message)
 
-        @fw.command("queue")
+        @ctx.command("queue")
         async def _queue(ctx):
             await self.cmd_queue(ctx.message)
 
-        @fw.command("np")
+        @ctx.command("np")
         async def _np(ctx):
             await self.cmd_np(ctx.message)
 
-        @fw.command("vol")
+        @ctx.command("vol")
         async def _vol(ctx):
             await self.cmd_vol(ctx.message, ctx.args)
 
-        @fw.command("loop")
+        @ctx.command("loop")
         async def _loop(ctx):
             await self.cmd_loop(ctx.message, ctx.args)
 
-        @fw.command("shuffle")
+        @ctx.command("shuffle")
         async def _shuffle(ctx):
             await self.cmd_shuffle(ctx.message)
 
-        @fw.command("autoplay")
+        @ctx.command("autoplay")
         async def _autoplay(ctx):
             await self.cmd_autoplay(ctx.message, ctx.args)
 
-        @fw.command("remove")
+        @ctx.command("remove")
         async def _remove(ctx):
             await self.cmd_remove(ctx.message, ctx.args)
 
-        @fw.command("clear")
+        @ctx.command("clear")
         async def _clear(ctx):
             await self.cmd_clear(ctx.message)
 
+    async def teardown(self, ctx):
+        self.interrupted = True
+        if self._conn is not None:
+            self._conn.stop()
+        # The playback loop's exit path leaves voice itself when
+        # leave_now is set; without it, it would schedule an idle
+        # leave and linger as a task after the plugin is gone.
+        self.leave_now = True
+        self.cancel_idle()
+        if self._reconnect_task is not None:
+            self._reconnect_task.cancel()
+            self._reconnect_task = None
+        play_task = self.play_task
+        if play_task is not None:
+            play_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await play_task
+        await self.leave_voice()
+        self.current = None
+        self.picks.clear()
+
     async def say(self, container_id, text):
-        await run_blocking(self.watcher.send, container_id, text)
+        await self._ctx.send(container_id, text)
 
     @property
     def playback_state(self):
@@ -365,9 +478,23 @@ class ServeBot(Bot):
         ``current``, the player owns ``paused``."""
         if self.current is None:
             return PlaybackState.IDLE
-        if self.player is not None and self.player.paused:
+        player = self.player
+        if player is not None and player.paused:
             return PlaybackState.PAUSED
         return PlaybackState.PLAYING
+
+    def _elapsed(self):
+        """Seconds played of the current track, for the cards.
+
+        While the connection is mid-track its position is the
+        track position (it accumulates across reconnect resumes);
+        otherwise the player's own played-seconds is the value
+        the cards have always shown.
+        """
+        if self._conn is not None and self._conn.state is not PlaybackState.IDLE:
+            return self._conn.position
+        player = self.player
+        return player.played_seconds() if player is not None else 0
 
     def progress_row(self, item, elapsed, paused=False):
         total = item["duration"] / 1000 if item.get("duration") else None
@@ -395,7 +522,7 @@ class ServeBot(Bot):
         )
         if not cid:
             return None
-        community_id = self.container_map().get(cid)
+        community_id = self._dashboard.container_map().get(cid)
         if community_id is None:
             return None
         return cid, community_id
@@ -406,11 +533,10 @@ class ServeBot(Bot):
             state = self.playback_state
             lines.append(box_row("Status: " + state.value.upper()))
             lines.append(box_row(self.current["title"]))
-            elapsed = self.player.played_seconds() if self.player else 0
             lines.append(
                 box_row(
                     self.progress_row(
-                        self.current, elapsed, state is PlaybackState.PAUSED
+                        self.current, self._elapsed(), state is PlaybackState.PAUSED
                     )
                 )
             )
@@ -446,13 +572,15 @@ class ServeBot(Bot):
         cid, _community_id = target
         self.dashboard_container = cid
         try:
-            recent = await run_blocking(self.watcher.fetch, cid, 50)
+            recent = await self._dashboard.fetch(cid, 50)
         except Exception as e:
             print("serve: dashboard fetch error:", repr(e), flush=True)
             return
         for m in recent:
             content = m.get("content") or ""
-            if m["user_id"] == self.self_id and DASHBOARD_MARKER in content.lower():
+            if m["user_id"] == self._dashboard.self_id and DASHBOARD_MARKER in (
+                content.lower()
+            ):
                 self.dashboard_id = m["id"]
                 break
         if self.dashboard_id:
@@ -461,7 +589,7 @@ class ServeBot(Bot):
             return
         content = self.render_dashboard()
         try:
-            mid = await run_blocking(self.watcher.send, cid, content)
+            mid = await self._dashboard.send(cid, content)
         except Exception as e:
             print("serve: dashboard create error:", repr(e), flush=True)
             return
@@ -473,7 +601,7 @@ class ServeBot(Bot):
         self.dashboard_last_edit = time.time()
         print(f"serve: dashboard created message {mid}", flush=True)
         try:
-            await run_blocking(self.watcher.pin, cid, mid)
+            await self._dashboard.pin(cid, mid)
             self.dashboard_pinned = True
             print("serve: dashboard pinned", flush=True)
         except Exception as e:
@@ -493,8 +621,7 @@ class ServeBot(Bot):
         if not force and now - self.dashboard_last_edit < DASHBOARD_MIN_EDIT_SECONDS:
             return
         try:
-            await run_blocking(
-                self.watcher.edit,
+            await self._dashboard.edit(
                 self.dashboard_container,
                 self.dashboard_id,
                 content,
@@ -505,23 +632,19 @@ class ServeBot(Bot):
         self.dashboard_last_content = content
         self.dashboard_last_edit = now
 
-    def voice_channels(self, community_id):
-        comm = self.communities.get(community_id) or {}
-        return [ch for ch in comm.get("channels", []) if ch.get("type") == 4]
-
     def find_author_voice(self, user_id, community_id):
-        for ch in self.voice_channels(community_id):
+        for ch in self._directory.voice_channels(community_id):
             try:
-                members = self.api.webrtc_members(community_id, ch["id"])
+                members = self._directory.members(community_id, ch["id"])
             except Exception as e:
                 print("serve: presence error:", repr(e), flush=True)
                 continue
-            if user_id in members:
+            if user_id in [m.user_id for m in members]:
                 return ch["id"]
         return None
 
     async def prepare_voice(self, msg):
-        if self.player:
+        if self._conn:
             return True
         target = await run_blocking(
             self.find_author_voice, msg["user_id"], msg["community_id"]
@@ -535,69 +658,66 @@ class ServeBot(Bot):
         return True
 
     async def gate(self, msg):
-        if not self.player or not self.voice_container:
+        if not self._conn or not self.voice_container:
             return True
         try:
-            members = await run_blocking(
-                self.api.webrtc_members, self.voice_community, self.voice_container
+            members = await self._ctx.voice.members(
+                self.voice_community, self.voice_container
             )
         except Exception as e:
             print("serve: gate presence error:", repr(e), flush=True)
             return True
-        if msg["user_id"] in members:
+        if msg["user_id"] in [m.user_id for m in members]:
             return True
         await self.say(msg["container_id"], "Join my voice channel to control the bot.")
         return False
 
+    def _on_voice_event(self, event):
+        print(f"serve: voice event: {event.value}", flush=True)
+
     async def ensure_voice(self):
-        if self.player:
+        if self._conn:
             return
         if self.pending_voice:
             community_id, target = self.pending_voice
             self.pending_voice = None
         else:
             community_id, target = self.cfg["community_id"], self.cfg["container_id"]
-        backend, url, jwt = await run_blocking(
-            self.api.session_create, community_id, target
-        )
-        player = Player(url, jwt)
-        player.gain = self.volume / 100.0
-        try:
-            await player.connect()
-        except Exception:
-            # Never leave a half-connected player behind: a set
-            # player means "voice is ready" everywhere else
-            # (prepare_voice, the gate, playback), so a failed join
-            # must clear the slot before the error propagates.
-            with contextlib.suppress(Exception):
-                await player.disconnect()
-            raise
-        self.player = player
+        # A failed join raises the facade's typed error and
+        # leaves nothing behind: no connection, no voice target,
+        # exactly the clean state the old hand-rolled cleanup
+        # produced (the facade disconnects a half-connected
+        # player itself).
+        conn = await self._ctx.voice.join(community_id, target)
+        self._conn = conn
         self.voice_container = target
         self.voice_community = community_id
+        conn.set_volume(self.volume / 100.0)
+        conn.on_event(self._on_voice_event)
         print(f"serve: joined voice room {target}", flush=True)
 
     async def leave_voice(self):
-        if self.player:
-            await self.player.disconnect()
-            self.player = None
+        if self._conn:
+            conn = self._conn
+            self._conn = None
             self.voice_container = None
             self.voice_community = None
+            await conn.leave()
             print("serve: left voice room", flush=True)
 
     def voice_dropped(self):
         """True when a voice session exists but its transport died.
 
-        The signal is the player's ``dropped`` flag (set by the
-        LiveKit room's disconnect event); players without one read
-        as never dropped.
+        The signal is the connection's ``dropped`` flag (set by
+        the LiveKit room's disconnect event); a connection whose
+        player has no such flag reads as never dropped.
         """
-        return self.player is not None and bool(getattr(self.player, "dropped", False))
+        return self._conn is not None and self._conn.dropped
 
     async def reconnect_voice(self, notify_container=None):
         """Rejoin the current voice room after a transport drop.
 
-        The dead player is torn down first (disconnect stops and
+        The dead connection is left first (leaving stops and
         reaps its processes), and each attempt goes through
         ensure_voice, so a failed attempt never installs a
         half-connected player. Attempts are bounded
@@ -607,14 +727,16 @@ class ServeBot(Bot):
         On exhaustion the voice state is cleared and the bot goes
         idle; the queue is kept, and when ``notify_container`` is
         given the failure is reported there. Playback state is not
-        touched: resuming the current track is the playback loop's
-        job, using the position it tracked.
+        touched: resuming a track that was playing when the
+        session dropped is the voice connection's own job (it
+        reconnects and resumes at the position reached).
         """
         community_id, target = self.voice_community, self.voice_container
-        if self.player is not None:
+        if self._conn is not None:
+            conn = self._conn
+            self._conn = None
             with contextlib.suppress(Exception):
-                await self.player.disconnect()
-            self.player = None
+                await conn.leave()
         if not community_id or not target:
             return False
         for attempt in range(1, RECONNECT_MAX_ATTEMPTS + 1):
@@ -628,12 +750,12 @@ class ServeBot(Bot):
                     f"serve: voice reconnect attempt {attempt} failed: {e!r}",
                     flush=True,
                 )
-            if self.player is not None and self.player.connected:
+            if self._conn is not None and self._conn.connected:
                 print("serve: voice reconnected", flush=True)
                 return True
             if attempt < RECONNECT_MAX_ATTEMPTS:
                 delay = RECONNECT_POLICY.delay_for(attempt, self._reconnect_rand)
-                await self.clock.sleep(delay)
+                await self._ctx.clock.sleep(delay)
         self.voice_container = None
         self.voice_community = None
         if notify_container:
@@ -645,30 +767,29 @@ class ServeBot(Bot):
 
         Runs from on_tick, gated to one liveness check per
         VOICE_WATCHDOG_SECONDS of bot-clock time. A drop is the
-        player's ``dropped`` flag, or ``connected`` having flipped
-        to False since a previous check saw it up (the silent case,
-        where the transport fired no event). Drops during playback
-        belong to the playback loop, which owns the resume; the
-        watchdog covers the idle session, where nothing else is
-        looking at the player. Idle-drop rule: try to reconnect
-        (bounded, via reconnect_voice, in the background so the
-        tick never blocks); on failure the voice state is cleared
-        and the next !play rejoins from scratch.
+        connection's ``dropped`` flag, or ``connected`` having
+        flipped to False since a previous check saw it up (the
+        silent case, where the transport fired no event). Drops
+        during playback belong to the voice connection, which
+        owns the resume; the watchdog covers the idle session,
+        where nothing else is looking at the connection. Idle-drop
+        rule: try to reconnect (bounded, via reconnect_voice, in
+        the background so the tick never blocks); on failure the
+        voice state is cleared and the next !play rejoins from
+        scratch.
         """
-        now = self.clock.monotonic()
+        now = self._ctx.clock.monotonic()
         if now - self._watchdog_last < VOICE_WATCHDOG_SECONDS:
             return
         self._watchdog_last = now
-        player = self.player
-        if player is None:
+        conn = self._conn
+        if conn is None:
             self._voice_seen_connected = False
             return
-        if player.connected:
+        if conn.connected:
             self._voice_seen_connected = True
             return
-        dropped = bool(getattr(player, "dropped", False)) or (
-            self._voice_seen_connected
-        )
+        dropped = conn.dropped or (self._voice_seen_connected)
         self._voice_seen_connected = False
         if (
             not dropped
@@ -676,7 +797,7 @@ class ServeBot(Bot):
             or self._reconnect_task is not None
         ):
             return
-        self._reconnect_task = asyncio.ensure_future(self._watchdog_reconnect())
+        self._reconnect_task = self._ctx.spawn(self._watchdog_reconnect())
 
     async def _watchdog_reconnect(self):
         try:
@@ -694,18 +815,18 @@ class ServeBot(Bot):
         setting (T5.6) wins over the runtime !autoplay toggle; with
         nothing stored the toggle is the whole story, exactly as
         before Phase 5."""
-        override = self.settings_for(self.voice_community).autoplay
+        override = self._ctx.settings(self.voice_community).autoplay
         return self.autoplay if override is None else override
 
     def idle_leave_seconds(self):
         """Idle-leave delay: per-community override or the default."""
-        override = self.settings_for(self.voice_community).idle_leave_seconds
+        override = self._ctx.settings(self.voice_community).idle_leave_seconds
         return IDLE_LEAVE_SECONDS if override is None else override
 
     async def idle_leave(self):
         try:
-            await self.clock.sleep(self.idle_leave_seconds())
-            if self.player and not self.current and not self.queue:
+            await self._ctx.clock.sleep(self.idle_leave_seconds())
+            if self._conn and not self.current and not self.queue:
                 await self.leave_voice()
                 print("serve: idle auto-leave", flush=True)
         except asyncio.CancelledError:
@@ -713,7 +834,10 @@ class ServeBot(Bot):
 
     def schedule_idle_leave(self):
         self.cancel_idle()
-        self.idle_task = asyncio.ensure_future(self.idle_leave())
+        if self._ctx is not None:
+            self.idle_task = self._ctx.spawn(self.idle_leave())
+        else:
+            self.idle_task = asyncio.ensure_future(self.idle_leave())
 
     async def autoplay_refill(self):
         if not self.autoplay_enabled() or self.leave_now or not self.history:
@@ -794,6 +918,21 @@ class ServeBot(Bot):
         if stale:
             await self.say(cid, PLAY_CANCELLED_REPLY)
 
+    def _refresh_for(self, item):
+        """The play_url refresh callback for one queue item.
+
+        The URL handed to the connection is the track's provider
+        locator; the serve player resolves it fresh on every open
+        (Lavalink stream or yt-dlp), so a reconnect-resume simply
+        re-opens the same locator.
+        """
+        url = item["url"]
+
+        async def refresh():
+            return url
+
+        return refresh
+
     async def playback_loop(self):
         try:
             while True:
@@ -819,6 +958,7 @@ class ServeBot(Bot):
                     f"serve: track start: {item['title']} ({dur_label})",
                     flush=True,
                 )
+                conn = self._conn
                 while True:
                     resumed = False
                     offset = 0.0
@@ -826,29 +966,34 @@ class ServeBot(Bot):
                     reason = "natural"
                     while True:
                         self.interrupted = False
-                        proc = open_stream(self.player, item["url"], seek=offset)
-                        try:
-                            await self.player.play_process(proc)
-                        except Exception:
-                            if not self.voice_dropped():
-                                raise
-                            # The session died mid-track; handled
-                            # below as a drop, not a stream error.
-                        played = offset + self.player.last_elapsed
-                        if self.voice_dropped():
-                            # Session drop, not a track event: rejoin
-                            # and resume this track at the position
-                            # reached. The early-EOF resume budget
-                            # below is a different mechanism and is
-                            # not consumed by a drop.
-                            if await self.reconnect_voice(
-                                notify_container=item["container_id"]
-                            ):
-                                offset = played
-                                continue
+                        await conn.play_url(
+                            item["url"],
+                            seek=offset,
+                            refresh=self._refresh_for(item),
+                        )
+                        finish = await conn.wait_finished()
+                        played = conn.position
+                        if finish is FinishReason.DROPPED:
+                            # The connection reconnected with its
+                            # bounded policy and gave up: clear the
+                            # voice state, keep the queue, and tell
+                            # the channel (the old reconnect_voice
+                            # exhaustion path, one level up).
+                            dead = self._conn
+                            self._conn = None
+                            self.voice_container = None
+                            self.voice_community = None
+                            if dead is not None:
+                                with contextlib.suppress(Exception):
+                                    await dead.leave()
+                            await self.say(item["container_id"], VOICE_DROP_REPLY)
                             reason = "dropped"
                             break
-                        if self.interrupted:
+                        if finish is FinishReason.FAILED:
+                            raise VoicePlaybackError(
+                                f"playback failed for {item['title']!r}"
+                            )
+                        if finish is FinishReason.STOPPED or self.interrupted:
                             reason = "stopped" if self.leave_now else "skipped"
                             break
                         if duration_s and played < duration_s * 0.9 and not resumed:
@@ -888,7 +1033,10 @@ class ServeBot(Bot):
     def kick_playback(self):
         self.cancel_idle()
         if not self.play_task:
-            self.play_task = asyncio.ensure_future(self.playback_loop())
+            if self._ctx is not None:
+                self.play_task = self._ctx.spawn(self.playback_loop())
+            else:
+                self.play_task = asyncio.ensure_future(self.playback_loop())
 
     def make_item(self, track, msg):
         return {
@@ -1011,28 +1159,28 @@ class ServeBot(Bot):
         await self._finish_play(msg, generation, apply_pick)
 
     async def cmd_pause(self, msg):
-        if not self.current or not self.player:
+        if not self.current or not self._conn:
             await self.say(msg["container_id"], "Nothing is playing.")
-        elif self.player.paused:
+        elif self.playback_state is PlaybackState.PAUSED:
             await self.say(msg["container_id"], "Already paused.")
         else:
-            self.player.set_paused(True)
+            self._conn.pause()
             await self.say(msg["container_id"], "Paused.")
 
     async def cmd_resume(self, msg):
-        if not self.current or not self.player:
+        if not self.current or not self._conn:
             await self.say(msg["container_id"], "Nothing is playing.")
-        elif not self.player.paused:
+        elif self.playback_state is not PlaybackState.PAUSED:
             await self.say(msg["container_id"], "Not paused.")
         else:
-            self.player.set_paused(False)
+            self._conn.resume()
             await self.say(msg["container_id"], "Resumed.")
 
     @_serialized
     async def cmd_skip(self, msg):
-        if self.current and self.player:
+        if self.current and self._conn:
             self.interrupted = True
-            self.player.stop_current()
+            self._conn.stop()
             await self.say(msg["container_id"], "Skipped: " + self.current["title"])
         else:
             await self.say(msg["container_id"], "Nothing is playing.")
@@ -1045,9 +1193,9 @@ class ServeBot(Bot):
         # enqueueing behind this stop.
         self._queue_generation += 1
         self.queue.clear()
-        if self.player:
+        if self._conn:
             self.interrupted = True
-            self.player.stop_current()
+            self._conn.stop()
             if self.play_task:
                 self.leave_now = True
             else:
@@ -1074,11 +1222,10 @@ class ServeBot(Bot):
         await self.say(msg["container_id"], fenced_box(lines))
 
     async def cmd_np(self, msg):
-        if not self.current or not self.player:
+        if not self.current or not self._conn:
             await self.say(msg["container_id"], "Nothing is playing.")
             return
-        elapsed = self.player.played_seconds()
-        await self.say(msg["container_id"], self.np_card(self.current, elapsed))
+        await self.say(msg["container_id"], self.np_card(self.current, self._elapsed()))
 
     async def cmd_vol(self, msg, arg):
         cid = msg["container_id"]
@@ -1091,8 +1238,8 @@ class ServeBot(Bot):
             await self.say(cid, "Usage: !vol <0-100>")
             return
         self.volume = max(0, min(100, value))
-        if self.player:
-            self.player.gain = self.volume / 100.0
+        if self._conn:
+            self._conn.set_volume(self.volume / 100.0)
         await self.say(cid, f"Volume set to {self.volume}%")
 
     async def cmd_loop(self, msg, arg):
@@ -1155,13 +1302,90 @@ class ServeBot(Bot):
         else:
             await self.say(msg["container_id"], "Queue is already empty.")
 
+
+class ServeBot:
+    """The serve composition: a plain Bot with the music plugin.
+
+    NOT a Bot subclass (Std section 4): the Bot is composed, the
+    music features live in MusicPlugin, and this class only wires
+    the two together. Attribute access forwards: music state and
+    behaviour (queue, player, the cmd_* engine, the dashboard) to
+    the plugin, everything else (watcher, communities, api,
+    commands, plugin management, discovery) to the Bot, so the
+    serve entrypoint and this example's test suites drive the
+    composition through one object, exactly as they drove the
+    subclass before.
+    """
+
+    def __init__(self, api, cfg):
+        bot = Bot(
+            api=api,
+            config=BotConfig(
+                prefix="!",
+                community_id=cfg.get("community_id"),
+                container_id=cfg.get("container_id"),
+                communities=cfg.get("communities") or [],
+            ),
+        )
+        bot.voice_player_factory = _serve_player_factory
+        plugin = MusicPlugin(
+            cfg, directory=_BotDirectory(bot), dashboard=_DashboardIO(bot)
+        )
+        self.__dict__["_bot"] = bot
+        self.__dict__["_plugin"] = plugin
+        # The bot is assembled through the plugin contract: loading
+        # MusicPlugin runs the registration with "music" as the
+        # attribution scope. Its setup is registration-only
+        # bookkeeping through the PluginContext, so the sync loader
+        # can drive the (async-only) setup during __init__, before
+        # any event loop exists.
+        bot._load_plugin_sync(plugin)
+
+    @property
+    def bot(self):
+        """The composed Bot (framework state and operations)."""
+        return self.__dict__["_bot"]
+
+    @property
+    def plugin(self):
+        """The music plugin (all music state and behaviour)."""
+        return self.__dict__["_plugin"]
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        plugin = self.__dict__.get("_plugin")
+        if plugin is not None and hasattr(plugin, name):
+            return getattr(plugin, name)
+        bot = self.__dict__.get("_bot")
+        if bot is not None:
+            return getattr(bot, name)
+        raise AttributeError(name)
+
+    def __setattr__(self, name, value):
+        if name in ("_bot", "_plugin"):
+            self.__dict__[name] = value
+            return
+        plugin = self.__dict__.get("_plugin")
+        if plugin is not None and hasattr(plugin, name):
+            setattr(plugin, name, value)
+            return
+        bot = self.__dict__.get("_bot")
+        if bot is not None and hasattr(bot, name):
+            setattr(bot, name, value)
+            return
+        if plugin is not None:
+            setattr(plugin, name, value)
+        else:
+            self.__dict__[name] = value
+
     async def handle(self, msg):
         if not isinstance(msg, Message):
             msg = Message.from_dict(msg)
-        await self.dispatch(msg)
+        await self.__dict__["_bot"].dispatch(msg)
 
     async def run(self):
-        await self.start()
+        await self.__dict__["_bot"].start()
 
 
 async def main():
