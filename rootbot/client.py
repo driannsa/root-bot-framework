@@ -1,3 +1,5 @@
+import base64
+import json
 import os
 import random
 import time
@@ -29,17 +31,50 @@ log = get_logger("rootbot.client")
 
 @dataclass
 class RetryPolicy:
+    """Bounded retries with exponential backoff and full jitter (T3.2).
+
+    The delay before retrying attempt ``attempt`` (1-based) is
+    ``rand() * min(max_delay, base_delay * 2 ** (attempt - 1))`` —
+    the plan's full-jitter formula, with the random source injectable
+    so tests are deterministic.
+    """
+
     max_attempts: int = 3
     base_delay: float = 0.5
     max_delay: float = 8.0
 
     def delay_for(self, attempt: int, rand: Callable[[], float]) -> float:
         capped = min(self.max_delay, self.base_delay * (2.0 ** (attempt - 1)))
-        return capped * (0.5 + rand())
+        return capped * rand()
 
 
 def _payload_logging() -> bool:
     return os.environ.get("ROOTBOT_LOG_PAYLOADS", "") not in ("", "0")
+
+
+def _retry_after(error: urllib.error.HTTPError) -> float | None:
+    """The server-provided retry delay from a 429 response, if any.
+
+    Reads the HTTP ``Retry-After`` header (delta-seconds form). The
+    grpc-web transport exposes no other retry hint: there is no
+    grpc-status-details-bin parsing in this adapter, so the header is
+    the only server delay available. Returns None when absent or
+    unparseable, in which case the caller falls back to backoff.
+    """
+    headers = getattr(error, "headers", None) or getattr(error, "hdrs", None)
+    if headers is None:
+        return None
+    try:
+        raw = headers.get("Retry-After")
+    except Exception:
+        return None
+    if raw is None:
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value >= 0 else None
 
 
 _skipped_payload_kinds: set[str] = set()
@@ -77,12 +112,61 @@ class RootApi:
         retry: RetryPolicy | None = None,
         sleep: Callable[[float], None] | None = None,
         rand: Callable[[], float] | None = None,
+        timeout: float = REQUEST_TIMEOUT,
+        record_dir: str | None = None,
     ):
         self.token = token
         self.retry = retry or RetryPolicy()
         self._sleep = sleep or time.sleep
         self._rand = rand or random.random
+        self.timeout = timeout
+        self._record_dir = record_dir
+        self._record_seq = 0
         register_secret(token)
+
+    def _record(
+        self,
+        service: str,
+        method: str,
+        payload: bytes,
+        body: bytes | None,
+        error: dict[str, object] | None,
+    ) -> None:
+        """Write one payload fixture per ADR-008, when recording is on.
+
+        Only final outcomes are recorded (a return or a terminal
+        raise), not individual retried attempts. Headers are never
+        recorded, and the token bytes are scrubbed from both payloads
+        before encoding, so a fixture can never contain the credential.
+        """
+        if self._record_dir is None:
+            return
+        token_bytes = self.token.encode() if self.token else b""
+
+        def encode(data: bytes | None) -> str | None:
+            if data is None:
+                return None
+            if token_bytes:
+                data = data.replace(token_bytes, b"***")
+            return base64.b64encode(data).decode()
+
+        self._record_seq += 1
+        fixture = {
+            "version": 1,
+            "service": service,
+            "method": method,
+            "request": encode(payload),
+            "response": encode(body),
+            "error": error,
+            "redactions": ["authorization-header", "token-bytes"],
+        }
+        name = f"{self._record_seq:04d}-{service}-{method}.json"
+        try:
+            os.makedirs(self._record_dir, exist_ok=True)
+            with open(os.path.join(self._record_dir, name), "w") as fh:
+                json.dump(fixture, fh, indent=2)
+        except OSError as exc:
+            log.warning(f"api record: could not write fixture {name}: {exc}")
 
     def call(self, service: str, method: str, payload: bytes) -> bytes | None:
         attempt = 0
@@ -98,8 +182,9 @@ class RootApi:
                     "User-Agent": "grpc-dotnet/2.85.0",
                 },
             )
+            server_delay: float | None = None
             try:
-                with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT) as r:
+                with urllib.request.urlopen(req, timeout=self.timeout) as r:
                     body = r.read()
                 if _payload_logging():
                     log.debug(
@@ -108,19 +193,36 @@ class RootApi:
                     )
                 deframed = wire.grpc_deframe(body)
                 if body and deframed is None:
+                    self._record(
+                        service, method, payload, body, {"type": "ProtocolError"}
+                    )
                     raise ProtocolError(
                         f"{service}/{method} failed: undecodable response"
                     )
+                self._record(service, method, payload, body, None)
                 return deframed
             except urllib.error.HTTPError as e:
                 message = f"{service}/{method} failed: HTTP {e.code}"
                 if e.code in (401, 403):
+                    log.error(f"api: {message}: token rejected, not retrying")
+                    self._record(
+                        service, method, payload, None,
+                        {"type": "HTTPError", "status": e.code},
+                    )
                     raise AuthError(message) from e
                 if e.code == 404:
+                    self._record(
+                        service, method, payload, None,
+                        {"type": "HTTPError", "status": e.code},
+                    )
                     raise NotFoundError(
                         message, status=e.code, service=service, method=method
                     ) from e
                 if e.code not in TRANSIENT_STATUS or attempt >= self.retry.max_attempts:
+                    self._record(
+                        service, method, payload, None,
+                        {"type": "HTTPError", "status": e.code},
+                    )
                     if e.code == 429:
                         raise RateLimitError(
                             message, status=e.code, service=service, method=method
@@ -128,16 +230,41 @@ class RootApi:
                     raise APIError(
                         message, status=e.code, service=service, method=method
                     ) from e
+                if e.code == 429:
+                    server_delay = _retry_after(e)
                 reason = f"HTTP {e.code}"
             except urllib.error.URLError as e:
                 if attempt >= self.retry.max_attempts:
+                    self._record(
+                        service, method, payload, None, {"type": "URLError"}
+                    )
                     raise NetworkError(
                         f"{service}/{method} failed: {e.reason}",
                         service=service,
                         method=method,
                     ) from e
                 reason = str(e.reason)
-            delay = self.retry.delay_for(attempt, self._rand)
+            except OSError as e:
+                # A read timeout (TimeoutError / socket.timeout) or a
+                # connection reset that urllib did not wrap in URLError:
+                # the configured request timeout firing lands here, and
+                # is a network failure, not a hang.
+                if attempt >= self.retry.max_attempts:
+                    self._record(
+                        service, method, payload, None,
+                        {"type": type(e).__name__},
+                    )
+                    raise NetworkError(
+                        f"{service}/{method} failed: {e}",
+                        service=service,
+                        method=method,
+                    ) from e
+                reason = str(e) or type(e).__name__
+            if server_delay is not None:
+                delay = server_delay
+                reason += "; server asked for the delay (Retry-After)"
+            else:
+                delay = self.retry.delay_for(attempt, self._rand)
             log.warning(
                 f"api retry: {service}/{method} attempt {attempt} "
                 f"failed ({reason}); retrying in {delay:.2f}s"
