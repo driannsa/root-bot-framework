@@ -1,0 +1,241 @@
+"""The framework voice surface: protocols and process ownership (ADR-005).
+
+Voice is first-class but optional. This module is the seam: it
+defines what a voice session, a player, an audio source and a track
+provider *are*, as :class:`typing.Protocol`s, plus the subprocess
+ownership primitives every audio pipeline here needs. It imports
+nothing from LiveKit and nothing from the concrete implementations
+(:mod:`rootbot.voice`, :mod:`rootbot.music`); those adapt to the
+protocols, and bot logic can be tested against the fakes in
+:mod:`rootbot.testing` without either backend installed.
+
+There is deliberately no ``Track`` protocol: :class:`rootbot.models.Track`
+already is the track metadata type (title, url, duration, author),
+and providers return it directly.
+"""
+
+import asyncio
+import subprocess
+from collections.abc import AsyncIterator
+from enum import Enum
+from typing import IO, Protocol, runtime_checkable
+
+from rootbot.models import Track
+
+__all__ = [
+    "AudioSource",
+    "ChunkedStreamSource",
+    "OwnedProcess",
+    "PlaybackState",
+    "TrackProvider",
+    "VoicePlayer",
+    "VoiceSession",
+    "live_processes",
+    "spawn_process",
+]
+
+
+@runtime_checkable
+class VoiceSession(Protocol):
+    """A joined voice session: connect, disconnect, report state."""
+
+    connected: bool
+
+    async def connect(self) -> None: ...
+
+    async def disconnect(self) -> None: ...
+
+
+@runtime_checkable
+class VoicePlayer(VoiceSession, Protocol):
+    """A voice session that plays audio processes into the room.
+
+    This is the surface the music bot consumes; ``rootbot.voice.Player``
+    is the LiveKit implementation. ``proc`` is the conversion process
+    currently playing (ffmpeg) and ``feed`` its input process
+    (curl/yt-dlp); both are owned processes, stopped and reaped by
+    :meth:`stop_current`.
+    """
+
+    gain: float
+    paused: bool
+    last_elapsed: float
+    proc: "OwnedProcess | None"
+    feed: "OwnedProcess | None"
+
+    async def play_process(self, proc: "OwnedProcess") -> None: ...
+
+    def stream_feed(
+        self, feed_proc: "OwnedProcess", seek: float = 0
+    ) -> "OwnedProcess": ...
+
+    def stream_ytdlp(self, url: str, seek: float = 0) -> "OwnedProcess": ...
+
+    def stop_current(self) -> None: ...
+
+    def set_paused(self, value: bool) -> None: ...
+
+    def played_seconds(self) -> float: ...
+
+
+@runtime_checkable
+class AudioSource(Protocol):
+    """Anything that yields PCM frames: an async iterator of bytes."""
+
+    def __aiter__(self) -> AsyncIterator[bytes]: ...
+
+
+@runtime_checkable
+class TrackProvider(Protocol):
+    """Search and resolve tracks, behind one interface (ADR-005).
+
+    ``rootbot.music.Lavalink`` is the implementation today. Provider
+    failures are raised as classified framework errors (ADR-002):
+    an unreachable provider is a ``NetworkError``, a rate limit a
+    ``RateLimitError``, other HTTP failures an ``APIError``.
+    """
+
+    def resolve(self, query: str) -> tuple[str | None, list[Track]]: ...
+
+    def search(self, query: str, limit: int = 5) -> list[Track]: ...
+
+    def load(self, query: str) -> Track | None: ...
+
+
+class PlaybackState(Enum):
+    """The typed playback vocabulary consumers derive status from."""
+
+    IDLE = "idle"
+    PLAYING = "playing"
+    PAUSED = "paused"
+
+
+class ChunkedStreamSource:
+    """An :class:`AudioSource` reading fixed-size frames from a stream.
+
+    Reads run in the default executor: a blocking ``read(n)`` on a
+    pipe returns up to ``n`` bytes, short only at EOF, and an empty
+    read ends the iteration. This is the read mechanism the player
+    used inline before Phase 5, extracted unchanged.
+    """
+
+    def __init__(self, stream: IO[bytes], chunk_size: int) -> None:
+        self._stream = stream
+        self._chunk_size = chunk_size
+
+    def __aiter__(self) -> AsyncIterator[bytes]:
+        return self
+
+    async def __anext__(self) -> bytes:
+        loop = asyncio.get_running_loop()
+        data = await loop.run_in_executor(None, self._stream.read, self._chunk_size)
+        if not data:
+            raise StopAsyncIteration
+        return data
+
+
+_live: dict[int, "OwnedProcess"] = {}
+
+
+class OwnedProcess:
+    """A child process with exactly one owner (T5.2).
+
+    Wraps a sync ``subprocess.Popen[bytes]`` — the streaming model
+    here is sync processes whose output is read in the executor.
+    Ownership means lifecycle control, not time limits: streaming
+    reads never gain a timeout (a track is as long as it is), but
+    every child is terminated and reaped by its owner instead of
+    being left as a zombie for the garbage collector.
+
+    ``stop()`` terminates, waits up to ``grace`` seconds, escalates
+    to ``kill()``, and always reaps. ``reap()`` clears a child that
+    already exited, without blocking on one still running.
+    """
+
+    def __init__(self, proc: subprocess.Popen[bytes], name: str = "") -> None:
+        self._proc = proc
+        self.name = name or "process"
+        _live[self.pid] = self
+
+    @property
+    def pid(self) -> int:
+        return self._proc.pid
+
+    @property
+    def stdout(self) -> IO[bytes] | None:
+        return self._proc.stdout
+
+    @property
+    def stdin(self) -> IO[bytes] | None:
+        return self._proc.stdin
+
+    @property
+    def returncode(self) -> int | None:
+        return self._proc.returncode
+
+    def poll(self) -> int | None:
+        """Exit code if the child finished (which also reaps it)."""
+        rc = self._proc.poll()
+        if rc is not None:
+            _live.pop(self.pid, None)
+        return rc
+
+    def kill(self) -> None:
+        self._proc.kill()
+
+    def terminate(self) -> None:
+        self._proc.terminate()
+
+    def wait(self, timeout: float | None = None) -> int:
+        rc = self._proc.wait(timeout=timeout)
+        _live.pop(self.pid, None)
+        return rc
+
+    def reap(self) -> int | None:
+        """Clear the child if it already exited; never blocks."""
+        return self.poll()
+
+    def stop(self, grace: float = 2.0) -> int | None:
+        """Terminate the child (kill after ``grace``) and reap it."""
+        if self._proc.poll() is None:
+            self._proc.terminate()
+            try:
+                self._proc.wait(timeout=grace)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+                self._proc.wait()
+        _live.pop(self.pid, None)
+        return self._proc.returncode
+
+    def __enter__(self) -> "OwnedProcess":
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.stop()
+
+    def __repr__(self) -> str:
+        return f"OwnedProcess(name={self.name!r}, pid={self.pid}, rc={self.returncode})"
+
+
+def spawn_process(
+    args: list[str],
+    *,
+    name: str = "",
+    stdin: IO[bytes] | int | None = None,
+    stdout: IO[bytes] | int | None = None,
+    stderr: IO[bytes] | int | None = None,
+) -> OwnedProcess:
+    """The one helper every long-lived child is created through."""
+    proc: subprocess.Popen[bytes] = subprocess.Popen(
+        args, stdin=stdin, stdout=stdout, stderr=stderr
+    )
+    return OwnedProcess(proc, name=name or (args[0] if args else "process"))
+
+
+def live_processes() -> list[OwnedProcess]:
+    """Snapshot of owned children still running (the debug surface).
+
+    Asking reaps any child that exited since it was last observed,
+    so the list never shows zombies.
+    """
+    return [owned for owned in list(_live.values()) if owned.poll() is None]
