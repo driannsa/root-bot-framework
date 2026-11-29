@@ -167,6 +167,51 @@ def smart_shuffle(items, avoid_first=None):
     return result
 
 
+class MusicPlugin:
+    """The music bot as a plugin (Std section 4).
+
+    ServeBot is assembled by loading this plugin through the
+    framework's plugin contract, so everything it registers is
+    attributed to "music": it can be inspected, disabled per
+    community, unloaded, and reloaded by the owner's reload
+    command, exactly like any other plugin.
+
+    Teardown follows the owner's reload decision (2026-11-29):
+    stop playback, leave voice, and leave no tasks behind. The
+    framework removes the plugin's handlers; teardown stops the
+    playback machinery the bot itself owns.
+    """
+
+    name = "music"
+    version = "1.0.0"
+    requires_framework = ">=0.2,<0.3"
+    dependencies = ()
+
+    def setup(self, bot):
+        bot._register_framework()
+
+    async def teardown(self, bot):
+        bot.interrupted = True
+        if bot.player is not None:
+            bot.player.stop_current()
+        # The playback loop's exit path leaves voice itself when
+        # leave_now is set; without it, it would schedule an idle
+        # leave and linger as a task after the plugin is gone.
+        bot.leave_now = True
+        bot.cancel_idle()
+        if bot._reconnect_task is not None:
+            bot._reconnect_task.cancel()
+            bot._reconnect_task = None
+        play_task = bot.play_task
+        if play_task is not None:
+            play_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await play_task
+        await bot.leave_voice()
+        bot.current = None
+        bot.picks.clear()
+
+
 class ServeBot(Bot):
     def __init__(self, api, cfg):
         super().__init__(
@@ -206,7 +251,11 @@ class ServeBot(Bot):
         self._queue_lock = None
         self._queue_lock_loop = None
         self._queue_generation = 0
-        self._register_framework()
+        # The bot is assembled through the plugin contract: loading
+        # MusicPlugin runs the registration with "music" as the
+        # attribution scope. Its setup is synchronous bookkeeping,
+        # so the sync loader can finish during __init__.
+        self._load_plugin_sync(MusicPlugin())
 
     def _register_framework(self):
         fw = self
