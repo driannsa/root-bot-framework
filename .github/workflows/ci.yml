@@ -30,8 +30,42 @@ jobs:
         run: ruff check rootbot examples tests
       - name: Mypy (strict, config in pyproject.toml)
         run: mypy rootbot/
+      - name: Install ffmpeg
+        # The runner image has no ffmpeg, and the voice tests spawn a
+        # real one; that absence failed run #16 on every leg. Tests
+        # that need the binary are also marked needs_ffmpeg and skip
+        # cleanly when it is missing (tests/conftest.py).
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
       - name: Tests with coverage
-        run: pytest --cov=rootbot
+        # The summary write makes failures readable on the public run
+        # page: job logs need repo admin, the step summary does not.
+        # fail_under enforcement is untouched (pytest still exits
+        # non-zero and so does this step).
+        run: |
+          set +e
+          pytest -ra --cov=rootbot --cov-report=term-missing 2>&1 | tee /tmp/pytest-output.txt
+          status=${PIPESTATUS[0]}
+          {
+            echo "## Tests with coverage (Python ${{ matrix.python-version }})"
+            echo ""
+            echo '```text'
+            tail -n 80 /tmp/pytest-output.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          pip install -e ".[dev]"
       - name: Dependency audit
         run: pip-audit
   secrets:
