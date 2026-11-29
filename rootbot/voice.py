@@ -11,6 +11,7 @@ from typing import Any
 
 from livekit import rtc
 
+from rootbot.urlfetch import FetchPipe, FetchPolicy, UrlFetch
 from rootbot.voiceio import (
     ChunkedStreamSource,
     OwnedProcess,
@@ -18,30 +19,40 @@ from rootbot.voiceio import (
     spawn_process,
 )
 
-__all__ = ["Player", "scale_pcm", "url_to_pcm_args"]
+__all__ = ["Player", "pipe_to_pcm_args", "scale_pcm"]
 
 SAMPLE_RATE = 48000
 CHANNELS = 1
 FRAME_MS = 20
 SAMPLES_PER_FRAME = SAMPLE_RATE * FRAME_MS // 1000
 
-# The only protocols ffmpeg may open a playback URL with (Std §4):
-# the local file scheme plus the network schemes a stream URL
-# legitimately needs. Anything else (data:, concat:, subfile:,
-# gopher:, ...) is refused by ffmpeg itself, so a URL handed to
-# play_url can never become a local-file or protocol-smuggling
-# read on the host.
-FFMPEG_PROTOCOL_WHITELIST = "file,http,https,tcp,tls,crypto"
+# ffmpeg only ever reads the pipe the framework feeds it (Std §4):
+# playback bytes arrive through the validating fetcher
+# (rootbot.urlfetch) or a provider subprocess, never by handing
+# ffmpeg a URL, so no ffmpeg-side redirect follow or DNS lookup
+# can leave the checked path. The probe size bounds how much of
+# the stream ffmpeg buffers while detecting the format.
+FFMPEG_PIPE_WHITELIST = "pipe"
+FFMPEG_PROBE_SIZE = 1048576
 
 
-def url_to_pcm_args(url: str, seek: float = 0) -> list[str]:
-    """The ffmpeg command converting a URL to PCM on stdout.
+def pipe_to_pcm_args(seek: float = 0) -> list[str]:
+    """The ffmpeg command converting pipe bytes to PCM on stdout.
 
-    The protocol whitelist is always passed: it is what makes
-    handing ffmpeg an arbitrary http(s) URL safe. The seek (when
-    positive) is an output seek, mirroring :meth:`Player.to_pcm`.
+    The protocol whitelist is always passed: with "pipe" as the
+    only allowed protocol, ffmpeg can open nothing but the stdin
+    it was given. The seek (when positive) is an output seek,
+    exactly what the old URL path used.
     """
-    args = ["ffmpeg", "-protocol_whitelist", FFMPEG_PROTOCOL_WHITELIST, "-i", url]
+    args = [
+        "ffmpeg",
+        "-protocol_whitelist",
+        FFMPEG_PIPE_WHITELIST,
+        "-probesize",
+        str(FFMPEG_PROBE_SIZE),
+        "-i",
+        "pipe:0",
+    ]
     if seek and seek > 0:
         args += ["-ss", f"{seek:.2f}"]
     args += ["-f", "s16le", "-ar", str(SAMPLE_RATE), "-ac", str(CHANNELS), "pipe:1"]
@@ -192,33 +203,42 @@ class Player:
 
     def to_pcm(self, source_stdout: Any, seek: float = 0) -> OwnedProcess:
         require_ffmpeg()
-        args = ["ffmpeg", "-i", "pipe:0"]
-        if seek and seek > 0:
-            args += ["-ss", f"{seek:.2f}"]
-        args += ["-f", "s16le", "-ar", str(SAMPLE_RATE), "-ac", str(CHANNELS), "pipe:1"]
         return spawn_process(
-            args,
+            pipe_to_pcm_args(seek),
             name="ffmpeg",
             stdin=source_stdout,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         )
 
-    def stream_url(self, url: str, seek: float = 0) -> OwnedProcess:
-        """Open a URL directly with ffmpeg (protocol-whitelisted).
+    async def open_url_stream(
+        self, url: str, seek: float = 0, policy: FetchPolicy | None = None
+    ) -> tuple[OwnedProcess, FetchPipe]:
+        """Fetch a URL through the validating fetcher, piped to ffmpeg.
 
-        The conversion process is returned unowned by the feed
-        slot: it is the playback process itself, handed to
-        :meth:`play_process`, which reaps it; ``stop_current``
-        stops it through ``self.proc`` like any other playback.
+        The URL is resolved, validated and pinned by
+        :mod:`rootbot.urlfetch`; ffmpeg receives only the fetched
+        bytes (see :func:`pipe_to_pcm_args`), so it never performs
+        a DNS lookup or follows a redirect itself. The conversion
+        process is handed to :meth:`play_process` like any other
+        playback (``stop_current`` stops it through ``self.proc``).
+        The returned :class:`FetchPipe` owns the fetch task: the
+        caller (the voice connection) closes it when the segment
+        ends, which closes the fetch socket and gives ffmpeg its
+        EOF.
         """
         require_ffmpeg()
-        return spawn_process(
-            url_to_pcm_args(url, seek=seek),
-            name="ffmpeg",
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-        )
+        fetch = UrlFetch(url, policy if policy is not None else FetchPolicy())
+        pipe = FetchPipe(fetch)
+        reader = pipe.start()
+        try:
+            proc = self.to_pcm(reader, seek=seek)
+        except BaseException:
+            reader.close()
+            await pipe.aclose()
+            raise
+        reader.close()
+        return proc, pipe
 
     def stream_feed(self, feed_proc: OwnedProcess, seek: float = 0) -> OwnedProcess:
         self.feed = feed_proc

@@ -56,6 +56,17 @@ class ServePlayer(_BasePlayer):
     def stream_url(self, url, seek=0):
         return open_stream(self, url, seek=seek)
 
+    async def open_url_stream(self, url, seek=0, policy=None):
+        """Provider locators never go through the framework fetcher.
+
+        A track URL here is a locator (a YouTube page), not media
+        bytes: ``open_stream`` resolves it fresh (the Lavalink
+        stream endpoint or a yt-dlp subprocess, piped to ffmpeg).
+        The facade's URL validation has already run on the
+        locator; the fetch slot of the returned pair is None.
+        """
+        return self.stream_url(url, seek=seek), None
+
 
 # The player class the serve voice factory builds, and the class
 # main()'s smoke paths use. The example's test suites replace this

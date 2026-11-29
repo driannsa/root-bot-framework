@@ -174,8 +174,8 @@
  },
  "rootbot.voice": {
   "Player": "Player(url: str, jwt: str)",
-  "scale_pcm": "scale_pcm(data: bytes, gain: float) -> bytes",
-  "url_to_pcm_args": "url_to_pcm_args(url: str, seek: float = 0) -> list[str]"
+  "pipe_to_pcm_args": "pipe_to_pcm_args(seek: float = 0) -> list[str]",
+  "scale_pcm": "scale_pcm(data: bytes, gain: float) -> bytes"
  },
  "rootbot.voiceio": {
   "AudioSource": "AudioSource(*args, **kwargs)",

@@ -19,7 +19,7 @@ import shutil
 import subprocess
 from collections.abc import AsyncIterator, Callable
 from enum import StrEnum
-from typing import IO, Protocol, runtime_checkable
+from typing import IO, Any, Protocol, runtime_checkable
 
 from rootbot.errors import ConfigError
 from rootbot.models import Track
@@ -88,6 +88,14 @@ class VoicePlayer(VoiceSession, Protocol):
     currently playing (ffmpeg) and ``feed`` its input process
     (curl/yt-dlp); both are owned processes, stopped and reaped by
     :meth:`stop_current`.
+
+    A URL is opened through :meth:`open_url_stream`, never by
+    handing it to ffmpeg: the implementation fetches it through
+    the validating fetcher (``rootbot.urlfetch``) and returns the
+    conversion process plus the fetch pipe that owns the fetch
+    task (None when the implementation opened the bytes itself,
+    e.g. a provider locator resolved by a subprocess). The caller
+    closes the pipe when the segment ends.
     """
 
     gain: float
@@ -99,7 +107,9 @@ class VoicePlayer(VoiceSession, Protocol):
 
     async def play_process(self, proc: "OwnedProcess") -> None: ...
 
-    def stream_url(self, url: str, seek: float = 0) -> "OwnedProcess": ...
+    async def open_url_stream(
+        self, url: str, seek: float = 0, policy: Any = None
+    ) -> "tuple[OwnedProcess, Any]": ...
 
     def stream_feed(
         self, feed_proc: "OwnedProcess", seek: float = 0

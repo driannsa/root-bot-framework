@@ -68,6 +68,7 @@ from rootbot.errors import (
 from rootbot.logging import get_logger
 from rootbot.models import VoiceMember
 from rootbot.text import sanitize_mentions, split_message
+from rootbot.urlfetch import FetchPipe, FetchPolicy, validate_url_syntax
 from rootbot.voiceio import FinishReason, PlaybackState, VoiceEvent, VoicePlayer
 
 if TYPE_CHECKING:
@@ -388,16 +389,24 @@ class VoiceConnection:
 
         Returning means the stream is open and playing, not that
         the track finished: use :meth:`wait_finished` for the end.
-        Only http and https URLs are playable; anything else
-        raises ValueError, and the ffmpeg invocation behind the
-        stream additionally carries a protocol whitelist
-        (file,http,https,tcp,tls,crypto), so a URL can never turn
-        into a local or exotic-protocol read. ``seek`` starts the
+        The URL is validated before anything is opened (Std §4):
+        it must be http or https, carry no userinfo, use an
+        allowed port, not name a playlist, and not be a literal
+        address that is not public; violations raise
+        :class:`VoiceUrlRejectedError`. Playback bytes are
+        fetched by the framework's validating fetcher (which
+        resolves, checks and pins the host's addresses itself)
+        and piped to ffmpeg; ffmpeg never sees the URL, so its
+        own redirect following and DNS lookups cannot reach an
+        unchecked address. A rejection on a redirect hop, met
+        only once the fetch is under way, ends the track as
+        ``FinishReason.FAILED`` instead. ``seek`` starts the
         track that many seconds in. ``refresh`` is an optional
         async callback returning a fresh URL for this track: it is
         stored and consulted when a dropped connection reconnects
         and resumes, because a resolved stream URL may have
-        expired by then.
+        expired by then; the refreshed URL goes through the same
+        fetch path.
 
         Calling ``play_url`` while a track is playing supersedes
         it: the old track's waiters see ``FinishReason.STOPPED``
@@ -411,8 +420,11 @@ class VoiceConnection:
             raise VoicePlaybackError(
                 "this voice connection has left its channel; join again"
             )
-        if urlparse(url).scheme.lower() not in ("http", "https"):
-            raise ValueError(f"play_url needs an http or https URL, got {url!r}")
+        # The SSRF gate (Std §4): every check that does not need
+        # DNS runs here, before anything is opened. Resolution-
+        # bound checks run inside the fetch, on the one resolution
+        # it pins and connects to.
+        validate_url_syntax(url, FetchPolicy.from_config(self._bot.config))
         if seek < 0:
             raise ValueError(f"seek must not be negative, got {seek!r}")
         self._loop = asyncio.get_running_loop()
@@ -436,12 +448,14 @@ class VoiceConnection:
         except TimeoutError as e:
             if fresh:
                 self.stop()
+            host = urlparse(url).hostname or "?"
             raise PluginTimeoutError(
-                f"playback of {url!r} did not start within {timeout}s"
+                f"playback from host {host} did not start within {timeout}s"
             ) from e
         if fresh and self._failure is not None and not self._is_playing():
+            host = urlparse(url).hostname or "?"
             raise VoicePlaybackError(
-                f"could not start playback of {url!r}: {self._failure}"
+                f"could not start playback from host {host}: {self._failure}"
             ) from self._failure
 
     def _start_run(self, segment: tuple[str, float]) -> None:
@@ -489,55 +503,96 @@ class VoiceConnection:
             url, seek = segment
             self._offset = seek
             self._drop_event.clear()
-            try:
-                proc = self._player.stream_url(url, seek=seek)
-            except Exception as e:
-                self._failure = e
-                if self._segment_started is not None:
-                    self._segment_started.set()
-                return FinishReason.FAILED
-            play_task = asyncio.ensure_future(self._play_segment(proc))
-            drop_task = asyncio.ensure_future(self._drop_event.wait())
-            done, pending = await asyncio.wait(
-                {play_task, drop_task}, return_when=asyncio.FIRST_COMPLETED
-            )
-            for task in pending:
-                task.cancel()
-            exc: BaseException | None = None
-            if play_task in done and not play_task.cancelled():
-                exc = play_task.exception()
-            self._final_position = self._offset + self._played_tail()
-            if self._pending_start is not None:
-                segment = self._pending_start
-                self._pending_start = None
-                self._stop_requested = False
-                continue
-            if self._stop_requested:
-                return FinishReason.STOPPED
-            if self._player_dropped():
-                outcome, failure = await self._recover_drop()
-                if outcome == "resumed":
-                    segment = (self._current_url or url, self._final_position)
-                    continue
-                if outcome == "failed":
-                    self._failure = failure
+            fetch_pipe: FetchPipe | None = None
+            opener = getattr(self._player, "open_url_stream", None)
+            if opener is not None:
+                try:
+                    proc, fetch_pipe = await opener(
+                        url,
+                        seek=seek,
+                        policy=FetchPolicy.from_config(self._bot.config),
+                    )
+                except Exception as e:
+                    self._failure = e
+                    if self._segment_started is not None:
+                        self._segment_started.set()
                     return FinishReason.FAILED
-                if outcome == "stopped":
+            else:
+                # A player written against the pre-fetch protocol:
+                # opening the URL is that player's own business.
+                legacy = getattr(self._player, "stream_url", None)
+                try:
+                    if legacy is None:
+                        raise VoicePlaybackError(
+                            "the voice player cannot open URLs"
+                        )
+                    proc = legacy(url, seek=seek)
+                except Exception as e:
+                    self._failure = e
+                    if self._segment_started is not None:
+                        self._segment_started.set()
+                    return FinishReason.FAILED
+            try:
+                play_task = asyncio.ensure_future(self._play_segment(proc, fetch_pipe))
+                drop_task = asyncio.ensure_future(self._drop_event.wait())
+                done, pending = await asyncio.wait(
+                    {play_task, drop_task}, return_when=asyncio.FIRST_COMPLETED
+                )
+                for task in pending:
+                    task.cancel()
+                exc: BaseException | None = None
+                if play_task in done and not play_task.cancelled():
+                    exc = play_task.exception()
+                self._final_position = self._offset + self._played_tail()
+                if self._pending_start is not None:
+                    segment = self._pending_start
+                    self._pending_start = None
+                    self._stop_requested = False
+                    continue
+                if self._stop_requested:
                     return FinishReason.STOPPED
-                return FinishReason.DROPPED
-            if exc is not None:
-                self._failure = exc
-                return FinishReason.FAILED
-            return FinishReason.ENDED
+                if self._player_dropped():
+                    outcome, failure = await self._recover_drop()
+                    if outcome == "resumed":
+                        segment = (self._current_url or url, self._final_position)
+                        continue
+                    if outcome == "failed":
+                        self._failure = failure
+                        return FinishReason.FAILED
+                    if outcome == "stopped":
+                        return FinishReason.STOPPED
+                    return FinishReason.DROPPED
+                if fetch_pipe is not None and fetch_pipe.fetch.error is not None:
+                    # The fetch died mid-stream (or a redirect hop
+                    # was rejected): ffmpeg's EOF is a consequence,
+                    # not the cause, and a truncated track is a
+                    # failure, not an ending.
+                    self._failure = fetch_pipe.fetch.error
+                    return FinishReason.FAILED
+                if exc is not None:
+                    self._failure = exc
+                    return FinishReason.FAILED
+                return FinishReason.ENDED
+            finally:
+                if fetch_pipe is not None:
+                    await fetch_pipe.aclose()
 
-    async def _play_segment(self, proc: Any) -> None:
+    async def _play_segment(
+        self, proc: Any, fetch_pipe: FetchPipe | None = None
+    ) -> None:
         """Run one segment's playback, signalling "started" first.
 
         The signal fires as the play begins (the player has been
         entered), which is what ``play_url`` waits for: by the
         time it returns, the player's own bookkeeping for the
-        segment exists, so a stop lands on a playing track.
+        segment exists, so a stop lands on a playing track. With
+        a fetch behind the segment, "started" additionally waits
+        for the fetch's response headers to be validated, so a
+        URL that cannot be fetched at all fails the start instead
+        of flashing a playing state first.
         """
+        if fetch_pipe is not None:
+            await fetch_pipe.fetch.opened.wait()
         if self._segment_started is not None:
             self._segment_started.set()
         await self._player.play_process(proc)
@@ -595,7 +650,9 @@ class VoiceConnection:
             if url is None or urlparse(url).scheme.lower() not in ("http", "https"):
                 return (
                     "failed",
-                    VoicePlaybackError(f"refresh returned an unplayable URL: {url!r}"),
+                    VoicePlaybackError(
+                        "refresh returned a URL that is not http or https"
+                    ),
                 )
             self._current_url = url
             self._final_position = frozen
