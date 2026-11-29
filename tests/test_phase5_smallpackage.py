@@ -294,7 +294,7 @@ import threading
 
 from examples.musicbot import musicbot as bot_module
 from examples.musicbot.musicbot import ServeBot
-from rootbot.testing import FakePlayer
+from rootbot.testing import FakePlayer, FakeVoiceBackend
 from rootbot.voice.session import PlaybackState, live_processes
 
 CFG = {
@@ -339,7 +339,7 @@ class StubWatcher:
 
 
 def make_serve_bot(clock=None):
-    bot = ServeBot(FakeServeApi(), dict(CFG))
+    bot = ServeBot(FakeServeApi(), dict(CFG), voice_backend=FakeVoiceBackend())
     bot.communities = {
         CA: {"name": "Alpha", "channels": [{"id": VA, "name": "va", "type": 4}]},
     }
@@ -384,7 +384,7 @@ def _watchdog_bot():
     bot = make_serve_bot(clock=clock)
     player = FakePlayer()
     player.connected = True
-    bot.player = player
+    bot.preset_voice(player)
     bot.voice_container = VA
     bot.voice_community = CA
     return clock, bot, player
@@ -410,7 +410,7 @@ def test_watchdog_quiet_while_paused():
         finally:
             bot.play_task.cancel()
             await asyncio.gather(bot.play_task, return_exceptions=True)
-        assert bot.player is player
+        assert bot._conn._player is player
         assert bot.api.session_calls == 0
 
     asyncio.run(scenario())
@@ -424,7 +424,7 @@ def test_watchdog_quiet_while_idle():
         # The watchdog did run (it registered the healthy session);
         # it simply never escalated to a reconnect.
         assert bot._voice_seen_connected is True
-        assert bot.player is player
+        assert bot._conn._player is player
         assert bot.api.session_calls == 0
 
     asyncio.run(scenario())
@@ -442,7 +442,7 @@ def test_watchdog_quiet_between_tracks():
         finally:
             bot.play_task.cancel()
             await asyncio.gather(bot.play_task, return_exceptions=True)
-        assert bot.player is player
+        assert bot._conn._player is player
         assert bot.api.session_calls == 0
         assert len(bot.queue) == 1
 
@@ -579,7 +579,7 @@ async def _skip_twice_scenario():
     bot.api.presence[(CA, VA)] = [USER_A]
     player = ManualPlayer()
     player.connected = True
-    bot.player = player
+    bot.preset_voice(player)
     bot.voice_container = VA
     bot.voice_community = CA
     items = [
@@ -657,7 +657,7 @@ def test_skip_twice_with_slow_announce_advances_once():
         bot.api.presence[(CA, VA)] = [USER_A]
         player = ManualPlayer()
         player.connected = True
-        bot.player = player
+        bot.preset_voice(player)
         bot.voice_container = VA
         bot.voice_community = CA
         # Hold the first say() that announces Song B. The announce
@@ -779,7 +779,7 @@ def test_play_then_stop_immediately_leaves_nothing_playing():
             assert bot.current is None
             assert bot.queue == []
             assert bot.play_task is None
-            assert bot.player is None
+            assert bot._conn is None
             assert live_processes() == []
         finally:
             gate.set()

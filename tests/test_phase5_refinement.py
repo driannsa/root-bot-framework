@@ -378,7 +378,7 @@ def test_stop_returns_immediately_while_resolve_pending():
             assert bot.current is None
             assert bot.queue == []
             assert bot.play_task is None
-            assert bot.player is None
+            assert bot._conn is None
             assert live_processes() == []
             assert any("cancelled" in text for text in _replies(bot))
         finally:
@@ -417,7 +417,7 @@ def test_clear_during_pending_resolve_discards():
             assert bot.current is None
             assert bot.queue == []
             assert bot.play_task is None
-            assert bot.player is None
+            assert bot._conn is None
             assert live_processes() == []
             assert any("cancelled" in text for text in _replies(bot))
         finally:
@@ -502,7 +502,7 @@ def test_pick_after_stop_is_discarded():
             assert bot.current is None
             assert bot.queue == []
             assert bot.play_task is None
-            assert bot.player is None
+            assert bot._conn is None
             assert live_processes() == []
             assert any("cancelled" in text for text in _replies(bot))
         finally:
