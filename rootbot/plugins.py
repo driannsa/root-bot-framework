@@ -225,6 +225,11 @@ class PluginContext:
     cancels the tasks, including registrations and tasks created
     later by the plugin's own handlers (a handler that kept its
     setup context can keep using it for exactly this reason).
+
+    This facade is not a security boundary (ADR-009): it exists
+    for attribution and cleanup. A plugin's handlers receive the
+    framework's regular command Context, which exposes the Bot, and
+    plugin code runs unsandboxed in the bot's process regardless.
     """
 
     def __init__(self, bot: Any, record: _PluginRecord) -> None:
