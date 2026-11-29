@@ -9,8 +9,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from examples.musicbot import musicbot as bot_module
 from examples.musicbot.musicbot import ServeBot, progress_bar, smart_shuffle
-from rootbot.chat import ChatWatcher
 from rootbot.core import wire
+from rootbot.core.chat import ChatWatcher
 from rootbot.core.client import RootApi
 
 CA = "aaaaaaaa-1111-4111-8111-111111111111"

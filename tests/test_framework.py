@@ -526,7 +526,7 @@ def test_fake_api_end_to_end():
 
     async def go():
         bot.communities, _src = bot.discover()
-        from rootbot.chat import ChatWatcher
+        from rootbot.core.chat import ChatWatcher
 
         bot.watcher = ChatWatcher(api, bot.container_map(), BOTID)
         bot.watcher.prime()

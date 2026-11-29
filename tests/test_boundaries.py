@@ -37,12 +37,7 @@ PUBLIC_MODULES = [
     "rootbot.voice",
     "rootbot.voiceio",
 ]
-PRIVATE_MODULES = {
-    "rootbot.chat",
-    "rootbot.core.wire",
-    "rootbot.core.chat",
-    "rootbot.voice.fetch",
-}
+PRIVATE_MODULES = {"rootbot.core.wire", "rootbot.core.chat", "rootbot.voice.fetch"}
 
 # The restructure grouped the implementation under rootbot.core/ and
 # rootbot.voice/; the historical flat paths remain as compatibility
