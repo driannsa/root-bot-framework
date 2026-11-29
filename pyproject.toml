@@ -79,6 +79,7 @@ source = ["rootbot"]
 
 [tool.coverage.report]
 # Phase 1 baseline measured 2026-11-29 (69.35%, original suites); Phase 2
-# raised it to 70 (measured 70.25%), Phase 3 to 74 (measured 74.47%).
+# raised it to 70 (measured 70.25%), Phase 3 to 74 (measured 74.47%),
+# Phase 4 to 77 (measured 77.25%).
 # Ratchet: this number may only go up.
-fail_under = 74
+fail_under = 77
