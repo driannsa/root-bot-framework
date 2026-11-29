@@ -479,3 +479,211 @@ def test_fake_track_provider_failure():
     provider.fail_with = NetworkError("sidecar down")
     with pytest.raises(NetworkError):
         provider.resolve("query")
+
+
+# --- T5.3/T5.5: ServeBot state and failure behaviour ------------------
+
+from examples.musicbot import musicbot as bot_module
+from examples.musicbot.musicbot import ServeBot
+from rootbot.testing import FakePlayer as FrameworkFakePlayer
+
+CA = "aaaaaaaa-1111-4111-8111-111111111111"
+CB = "bbbbbbbb-2222-4222-8222-222222222222"
+VA = "aaaaaaaa-3333-4333-8333-333333333333"
+VB = "bbbbbbbb-4444-4444-8444-444444444444"
+TA = "aaaaaaaa-5555-4555-8555-555555555555"
+USER = "cccccccc-7777-4777-8777-777777777777"
+CFG = {
+    "community_id": CA,
+    "container_id": VA,
+    "communities": [{"id": CA, "name": "Alpha"}],
+}
+MSG = {"user_id": USER, "container_id": TA, "community_id": CA}
+
+
+class FakeServeApi:
+    def __init__(self):
+        self.presence = {}
+        self.communities = []
+        self.channels = {}
+        self.session_error = None
+
+    def webrtc_members(self, community_id, container_id):
+        return list(self.presence.get((community_id, container_id), []))
+
+    def list_communities(self):
+        return list(self.communities)
+
+    def list_channels(self, community_id):
+        return list(self.channels.get(community_id, []))
+
+    def session_create(self, community_id, container_id):
+        if self.session_error is not None:
+            raise self.session_error
+        return 2, "wss://fake.invalid", "fake-jwt"
+
+
+class StubWatcher:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, container_id, text):
+        self.sent.append((container_id, text))
+
+
+def make_serve_bot(api=None):
+    bot = ServeBot(api or FakeServeApi(), dict(CFG))
+    bot.communities = {
+        CA: {"name": "Alpha", "channels": [{"id": VA, "name": "va", "type": 4}]},
+        CB: {"name": "Beta", "channels": [{"id": VB, "name": "vb", "type": 4}]},
+    }
+    bot.watcher = StubWatcher()
+    return bot
+
+
+def serve_track(vid, title=None):
+    return {
+        "title": title or vid,
+        "url": f"https://www.youtube.com/watch?v={vid}",
+        "duration": 1000,
+        "author": "X",
+    }
+
+
+def test_playback_state_transitions():
+    bot = make_serve_bot()
+    assert bot.playback_state is PlaybackState.IDLE
+    bot.player = FrameworkFakePlayer()
+    bot.current = bot.make_item(serve_track("v1"), MSG)
+    assert bot.playback_state is PlaybackState.PLAYING
+    bot.player.set_paused(True)
+    assert bot.playback_state is PlaybackState.PAUSED
+    assert "Status: PAUSED" in bot.render_dashboard()
+    bot.player.set_paused(False)
+    assert "Status: PLAYING" in bot.render_dashboard()
+    bot.current = None
+    assert bot.playback_state is PlaybackState.IDLE
+    assert "Status: IDLE" in bot.render_dashboard()
+
+
+def test_ensure_voice_session_create_failure_leaves_no_player():
+    api = FakeServeApi()
+    api.session_error = RuntimeError("SessionCreate failed")
+    bot = make_serve_bot(api)
+
+    async def scenario():
+        with pytest.raises(RuntimeError, match="SessionCreate failed"):
+            await bot.ensure_voice()
+
+    asyncio.run(scenario())
+    assert bot.player is None
+    assert bot.voice_container is None
+    assert bot.voice_community is None
+
+
+def test_ensure_voice_connect_failure_cleans_up():
+    bot = make_serve_bot()
+    cleaned = []
+
+    class FailingPlayer:
+        def __init__(self, url, jwt):
+            self.gain = 1.0
+
+        async def connect(self):
+            raise RuntimeError("room connect failed")
+
+        async def disconnect(self):
+            cleaned.append(True)
+
+    orig = bot_module.Player
+    bot_module.Player = FailingPlayer
+    try:
+
+        async def scenario():
+            with pytest.raises(RuntimeError, match="room connect failed"):
+                await bot.ensure_voice()
+
+        asyncio.run(scenario())
+    finally:
+        bot_module.Player = orig
+    # The half-connected player was disconnected and never installed.
+    assert cleaned == [True]
+    assert bot.player is None
+    assert bot.voice_container is None
+    assert bot.voice_community is None
+
+
+def test_cmd_play_provider_down_gives_user_facing_reply():
+    bot = make_serve_bot()
+    bot.player = object()  # voice already up; resolve happens first anyway
+    orig_resolve = bot_module.lavalink_resolve
+    orig_search = bot_module.lavalink_search
+
+    def down_resolve(q):
+        raise NetworkError("sidecar down")
+
+    def down_search(q, limit=5):
+        raise RuntimeError("sidecar down")
+
+    bot_module.lavalink_resolve = down_resolve
+    bot_module.lavalink_search = down_search
+    try:
+        asyncio.run(bot.cmd_play(MSG, "https://www.youtube.com/watch?v=abc1234"))
+        asyncio.run(bot.cmd_play(MSG, "some search terms"))
+    finally:
+        bot_module.lavalink_resolve = orig_resolve
+        bot_module.lavalink_search = orig_search
+    texts = [text for _cid, text in bot.watcher.sent]
+    assert texts == [bot_module.PROVIDER_DOWN_REPLY] * 2
+    assert not bot.queue
+    assert bot.current is None
+
+
+def test_stream_failure_mid_track_cleans_up():
+    bot = make_serve_bot()
+    idle = []
+    bot.schedule_idle_leave = lambda: idle.append(True)
+
+    class ExplodingPlayer(FrameworkFakePlayer):
+        async def play_process(self, proc):
+            self.played.append(proc)
+            raise RuntimeError("stream died")
+
+    bot.player = ExplodingPlayer()
+    bot.voice_container = VA
+    bot.voice_community = CA
+    orig_open = bot_module.open_stream
+    bot_module.open_stream = lambda player, url, seek=0: url
+    try:
+        bot.queue = [bot.make_item(serve_track("vSeed"), MSG)]
+
+        async def scenario():
+            task = asyncio.ensure_future(bot.playback_loop())
+            with pytest.raises(RuntimeError, match="stream died"):
+                await task
+
+        asyncio.run(scenario())
+    finally:
+        bot_module.open_stream = orig_open
+    # The loop's finally left no half-finished playback state behind.
+    assert bot.current is None
+    assert bot.play_task is None
+    assert idle == [True]
+
+
+def test_leave_voice_disconnects_and_clears_state():
+    bot = make_serve_bot()
+    fake = FrameworkFakePlayer()
+    bot.player = fake
+    bot.voice_container = VA
+    bot.voice_community = CA
+
+    async def scenario():
+        await fake.connect()
+        await bot.leave_voice()
+
+    asyncio.run(scenario())
+    assert fake.connected is False
+    assert bot.player is None
+    assert bot.voice_container is None
+    assert bot.voice_community is None

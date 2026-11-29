@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 import os
 import sys
@@ -11,8 +12,9 @@ from rootbot.errors import TokenMissingError
 from rootbot.models import Message
 from rootbot.music import Lavalink, clean_query, youtube_id
 from rootbot.voice import Player
+from rootbot.voiceio import PlaybackState, TrackProvider
 
-lavalink = Lavalink.from_env()
+lavalink: TrackProvider = Lavalink.from_env()
 
 
 def lavalink_resolve(query):
@@ -35,6 +37,7 @@ HELP_TEXT = (
     "!np, !vol <0-100>, !loop <off|track|queue>, !shuffle, !autoplay, "
     "!remove <n>, !clear, !ping, !help"
 )
+PROVIDER_DOWN_REPLY = "Could not reach the music service. Try again in a bit."
 IDLE_LEAVE_SECONDS = 300
 PICK_TIMEOUT_SECONDS = 60
 RESCAN_SECONDS = 60
@@ -245,6 +248,17 @@ class ServeBot(Bot):
     async def say(self, container_id, text):
         await run_blocking(self.watcher.send, container_id, text)
 
+    @property
+    def playback_state(self):
+        """The typed playback state (Std section 31), derived from
+        the one writer of each piece: the playback loop owns
+        ``current``, the player owns ``paused``."""
+        if self.current is None:
+            return PlaybackState.IDLE
+        if self.player is not None and self.player.paused:
+            return PlaybackState.PAUSED
+        return PlaybackState.PLAYING
+
     def progress_row(self, item, elapsed, paused=False):
         total = item["duration"] / 1000 if item.get("duration") else None
         marker = "||" if paused else ">"
@@ -254,7 +268,7 @@ class ServeBot(Bot):
         )
 
     def np_card(self, item, elapsed):
-        paused = bool(self.player and self.player.paused)
+        paused = self.playback_state is PlaybackState.PAUSED
         lines = [
             box_top("NOW PLAYING"),
             box_row(item["title"]),
@@ -279,11 +293,17 @@ class ServeBot(Bot):
     def render_dashboard(self):
         lines = [box_top("MUSIC DASHBOARD")]
         if self.current:
-            paused = bool(self.player and self.player.paused)
-            lines.append(box_row("Status: " + ("PAUSED" if paused else "PLAYING")))
+            state = self.playback_state
+            lines.append(box_row("Status: " + state.value.upper()))
             lines.append(box_row(self.current["title"]))
             elapsed = self.player.played_seconds() if self.player else 0
-            lines.append(box_row(self.progress_row(self.current, elapsed, paused)))
+            lines.append(
+                box_row(
+                    self.progress_row(
+                        self.current, elapsed, state is PlaybackState.PAUSED
+                    )
+                )
+            )
         else:
             lines.append(box_row("Status: IDLE"))
             lines.append(box_row("Nothing playing"))
@@ -430,9 +450,19 @@ class ServeBot(Bot):
         backend, url, jwt = await run_blocking(
             self.api.session_create, community_id, target
         )
-        self.player = Player(url, jwt)
-        self.player.gain = self.volume / 100.0
-        await self.player.connect()
+        player = Player(url, jwt)
+        player.gain = self.volume / 100.0
+        try:
+            await player.connect()
+        except Exception:
+            # Never leave a half-connected player behind: a set
+            # player means "voice is ready" everywhere else
+            # (prepare_voice, the gate, playback), so a failed join
+            # must clear the slot before the error propagates.
+            with contextlib.suppress(Exception):
+                await player.disconnect()
+            raise
+        self.player = player
         self.voice_container = target
         self.voice_community = community_id
         print(f"serve: joined voice room {target}", flush=True)
@@ -592,7 +622,12 @@ class ServeBot(Bot):
             return
         arg = clean_query(arg)
         if youtube_id(arg) or arg.startswith("http"):
-            kind, tracks = await run_blocking(lavalink_resolve, arg)
+            try:
+                kind, tracks = await run_blocking(lavalink_resolve, arg)
+            except Exception as e:
+                print("serve: play resolve error:", repr(e), flush=True)
+                await self.say(cid, PROVIDER_DOWN_REPLY)
+                return
             if not tracks:
                 await self.say(cid, "Could not find that track.")
                 return
@@ -606,7 +641,12 @@ class ServeBot(Bot):
             else:
                 await self.enqueue(msg, tracks[0])
             return
-        results = await run_blocking(lavalink_search, arg, 5)
+        try:
+            results = await run_blocking(lavalink_search, arg, 5)
+        except Exception as e:
+            print("serve: play search error:", repr(e), flush=True)
+            await self.say(cid, PROVIDER_DOWN_REPLY)
+            return
         if not results:
             await self.say(cid, "Could not find that track.")
             return
