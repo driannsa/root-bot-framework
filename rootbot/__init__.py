@@ -1,8 +1,8 @@
 from rootbot.bot import Bot, Command, Context, Health
-from rootbot.cache import EntityCache
 from rootbot.client import RetryPolicy, RootApi
 from rootbot.clock import Clock, SystemClock
 from rootbot.config import BotConfig, SecretStr, load_config, load_token
+from rootbot.core.cache import EntityCache
 from rootbot.core.models import (
     Channel,
     Community,

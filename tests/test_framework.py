@@ -12,10 +12,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from rootbot import wire
 from rootbot.bot import Bot
-from rootbot.cache import EntityCache
 from rootbot.client import RetryPolicy, RootApi
 from rootbot.config import BotConfig, load_config
 from rootbot.converters import convert, parse_duration, parse_int
+from rootbot.core.cache import EntityCache
 from rootbot.core.models import Member, Role, User
 from rootbot.errors import (
     APIError,
