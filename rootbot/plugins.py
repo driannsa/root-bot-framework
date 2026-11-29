@@ -166,11 +166,14 @@ class PluginStorage:
     The thinnest honest storage the framework can offer a plugin:
     an in-memory dict the plugin reaches as ``ctx.storage``. Keys
     are private to the plugin (two plugins storing ``"mode"`` never
-    see each other's value), values live exactly as long as the
-    plugin stays loaded, and the namespace is dropped on unload: a
-    reload starts from an empty namespace. Nothing is persisted to
-    disk in v1; a plugin that needs durable state says so in its
-    own docs and brings its own file.
+    see each other's value).
+
+    Storage is **non-persistent**: it lives in memory only, it is
+    dropped when the plugin unloads (a reload starts from an empty
+    namespace), and it does not survive a bot restart. A plugin
+    that needs persistence must use its own storage through its
+    own code (its own file or database); the framework offers no
+    durable plugin storage in v1.
     """
 
     def __init__(self, data: dict[str, Any]) -> None:
@@ -361,6 +364,9 @@ class PluginContext:
         running behind it. This replaces the old setup-time
         heuristic (diffing ``asyncio.all_tasks()`` around setup),
         which could not see tasks spawned later by handlers at all.
+        A task that raises has the exception logged through the
+        plugin's logger (``ctx.logger``) when it finishes; finished
+        tasks leave the tracked set immediately.
 
         Raises PluginNotLoadedError when the plugin is not currently
         loaded (a stale context kept past unload cannot start new
@@ -376,8 +382,28 @@ class PluginContext:
             )
         task: asyncio.Task[T] = asyncio.ensure_future(coro)
         record.tasks.add(task)
-        task.add_done_callback(record.tasks.discard)
+        task.add_done_callback(self._on_spawn_done)
         return task
+
+    def _on_spawn_done(self, task: asyncio.Task[Any]) -> None:
+        """Bookkeeping for one finished spawned task.
+
+        The task leaves the tracked set (finished tasks never pile
+        up), and a task that failed has its exception logged
+        through the plugin's logger: nobody else holds the task, so
+        without this the failure would surface only as an
+        event-loop "exception was never retrieved" complaint, or
+        not at all. A cancelled task is not a failure.
+        """
+        self._record.tasks.discard(task)
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            self.logger.error(
+                f"plugin {self.name}: background task failed: {exc!r}",
+                exc_info=(type(exc), exc, exc.__traceback__),
+            )
 
 
 def check_framework_specifier(
@@ -390,6 +416,13 @@ def check_framework_specifier(
     Violations raise PluginVersionError: an empty specifier, a
     malformed one, and one that excludes this framework are all
     version problems, and all fail the load loudly.
+
+    Evaluation allows prereleases (``SpecifierSet(...,
+    prereleases=True)``): a framework running a prerelease version
+    (say 0.3.0a1) must not be spuriously rejected by a specifier
+    that its final release would satisfy. On older packaging
+    versions the default evaluation rejects prereleases, so the
+    flag is set explicitly rather than inherited.
     """
     cleaned = spec.strip()
     if not cleaned:
@@ -398,13 +431,13 @@ def check_framework_specifier(
             f"a PEP 440 specifier is required (for example '>=0.2,<0.3')"
         )
     try:
-        specifier = SpecifierSet(cleaned)
+        specifier = SpecifierSet(cleaned, prereleases=True)
     except InvalidSpecifier as e:
         raise PluginVersionError(
             f"plugin {plugin_name!r} has a malformed requires_framework "
             f"specifier {spec!r}: {e}"
         ) from e
-    if not specifier.contains(framework_version, prereleases=True):
+    if not specifier.contains(framework_version):
         raise PluginVersionError(
             f"plugin {plugin_name!r} requires framework {spec!r}, "
             f"but this is rootbot {framework_version}"
@@ -449,6 +482,10 @@ class _PluginRecord:
     version: str
     module: str | None = None
     configured: bool = False
+    # Extra top-level modules a reload of this plugin purges from
+    # sys.modules, declared by its config entry ("purge_modules").
+    # Empty for object-loaded plugins and plain string entries.
+    purge_modules: tuple[str, ...] = ()
     state: PluginState = PluginState.LOADING
     error: str | None = None
     commands: list[Command] = field(default_factory=list)
