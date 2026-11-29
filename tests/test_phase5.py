@@ -302,6 +302,20 @@ def test_player_stop_current_stops_and_reaps_both_processes():
     assert not _pid_alive(pids[1])
 
 
+def test_player_play_tone_captures_frames():
+    async def scenario():
+        player = Player("wss://fake.invalid", "jwt")
+        await player.connect()
+        await player.play_tone(seconds=0.1)
+        frames = player.source.frames
+        # 0.1s at 48kHz = 4800 samples = 5 frames of 960 samples.
+        assert len(frames) == 5
+        assert all(len(f.data) == 1920 for f in frames)
+        await player.disconnect()
+
+    asyncio.run(scenario())
+
+
 def test_player_room_disconnect_event_marks_dropped():
     async def scenario():
         player = Player("wss://fake.invalid", "jwt")

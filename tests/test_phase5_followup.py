@@ -467,12 +467,18 @@ def test_reconnect_exhaustion_clears_state_and_notifies():
 
         async def scenario():
             task = asyncio.ensure_future(bot.reconnect_voice(notify_container=TA))
-            for _ in range(60):
-                await _pump(3)
+            # Drive generously: each attempt needs an executor round
+            # trip (session_create) whose delivery takes a variable
+            # number of loop yields on a loaded machine, and the
+            # clock may only be advanced once the backoff sleep is
+            # registered. The wait_for is a harness bound, not a
+            # behaviour sleep.
+            for _ in range(300):
+                await _pump(10)
                 if task.done():
                     break
                 clock.advance(1)
-            return await task
+            return await asyncio.wait_for(task, timeout=10)
 
         result = asyncio.run(scenario())
     finally:
@@ -508,8 +514,8 @@ def test_watchdog_detects_silent_drop_and_reconnects():
             live.connected = False  # silent drop: no flag, no event
             clock.advance(bot_module.VOICE_WATCHDOG_SECONDS + 1)
             await bot.voice_watchdog()
-            for _ in range(20):
-                await _pump(3)
+            for _ in range(200):
+                await _pump(5)
                 if bot._reconnect_task is None:
                     break
 
@@ -540,3 +546,157 @@ def test_watchdog_leaves_playback_drops_to_the_loop():
 
     asyncio.run(scenario())
     assert bot.player is dead
+
+
+# --- Item 0: coverage margin for the modules Phase 5 left thin -----
+# (real behaviour tests; the ratchet stays at 81, the margin above
+# it is what run #16 showed to be fragile)
+
+import logging
+
+from rootbot import wire
+from rootbot.config import dotenv_candidates, parse_dotenv
+from rootbot.converters import convert, parse_duration
+from rootbot.errors import ConversionError
+from rootbot.logging import RedactingFormatter, configure_logging
+from rootbot.music import Lavalink
+
+
+def test_wire_find_field_and_varint_descend_into_nested_messages():
+    inner = wire.field_bytes(3, b"deep")
+    outer = wire.field_varint(1, 42) + wire.field_bytes(2, inner)
+    assert wire.find_varint(outer, 1) == 42
+    assert wire.find_field(outer, 3) == b"deep"
+    assert wire.find_field(outer, 9) is None
+    assert wire.find_varint(outer, 9) is None
+    assert wire.try_parse(b"") == []
+
+
+def test_wire_guid_round_trip_and_rejects_garbage():
+    guid = "aaaaaaaa-1111-4111-8111-111111111111"
+    assert wire.parse_guid(wire.guid_message(guid)) == guid
+    assert wire.parse_guid(b"junk") is None
+    assert wire.parse_guid(wire.field_varint(1, 7)) is None
+
+
+def test_wire_grpc_frame_round_trip():
+    framed = wire.grpc_frame(b"abc")
+    assert wire.grpc_deframe(framed) == b"abc"
+    assert wire.grpc_deframe(b"\x00\x00") is None
+
+
+def test_converter_error_paths_are_clear():
+    with pytest.raises(ConversionError):
+        convert("float", "abc")
+    with pytest.raises(ConversionError):
+        convert("bool", "maybe")
+    with pytest.raises(ConversionError):
+        convert("bogus-kind", "x")
+    with pytest.raises(ConversionError):
+        parse_duration("")
+    with pytest.raises(ConversionError):
+        parse_duration("5x")
+    with pytest.raises(ConversionError):
+        parse_duration("10m5")
+    assert parse_duration("1h30m") == 5400.0
+    assert convert("duration", "90") == 90.0
+
+
+def test_parse_dotenv_skips_comments_and_unquotes(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "# a comment\n"
+        "\n"
+        "TOKEN=abc123\n"
+        'QUOTED="some value"\n'
+        "SINGLE='x'\n"
+        "NOEQUALS\n"
+        "SPACED = spaced value \n"
+    )
+    assert parse_dotenv(str(env_file)) == {
+        "TOKEN": "abc123",
+        "QUOTED": "some value",
+        "SINGLE": "x",
+        "SPACED": "spaced value",
+    }
+    assert parse_dotenv(None) == {}
+    assert parse_dotenv(str(tmp_path / "missing")) == {}
+
+
+def test_dotenv_candidates_prefers_rootbot_env(monkeypatch):
+    monkeypatch.setenv("ROOTBOT_ENV", "/somewhere/custom.env")
+    candidates = dotenv_candidates()
+    assert candidates[0] == "/somewhere/custom.env"
+    assert ".env" in candidates
+
+
+def test_lavalink_resolve_search_playlist_and_unknown(monkeypatch):
+    lavalink = Lavalink(base_url="http://127.0.0.1:2333", password="pw")
+    track_payload = {
+        "encoded": "e1",
+        "info": {
+            "title": "Song",
+            "author": "X",
+            "length": 1000,
+            "identifier": "vid",
+            "uri": "https://www.youtube.com/watch?v=vid",
+        },
+    }
+    monkeypatch.setattr(
+        lavalink,
+        "fetch",
+        lambda identifier: {
+            "loadType": "search",
+            "data": [track_payload, track_payload],
+        },
+    )
+    kind, tracks = lavalink.resolve("anything")
+    assert kind == "search"
+    assert len(tracks) == 2
+    assert lavalink.load("anything").title == "Song"
+    assert len(lavalink.search("anything", limit=1)) == 1
+    monkeypatch.setattr(
+        lavalink,
+        "fetch",
+        lambda identifier: {
+            "loadType": "playlist",
+            "data": {"tracks": [track_payload]},
+        },
+    )
+    kind, tracks = lavalink.resolve("anything")
+    assert kind == "playlist"
+    assert len(tracks) == 1
+    monkeypatch.setattr(
+        lavalink, "fetch", lambda identifier: {"loadType": "empty", "data": {}}
+    )
+    assert lavalink.resolve("anything") == (None, [])
+    assert lavalink.load("anything") is None
+
+
+def test_lavalink_password_from_file_and_env(tmp_path, monkeypatch):
+    pw_file = tmp_path / "lavalink-password"
+    pw_file.write_text("from-file\n")
+    lavalink = Lavalink(base_url="http://127.0.0.1:2333", password_file=str(pw_file))
+    monkeypatch.delenv("LAVALINK_PASSWORD", raising=False)
+    assert lavalink.password() == "from-file"
+    assert lavalink.available() is True
+    monkeypatch.setenv("LAVALINK_PASSWORD", "from-env")
+    assert lavalink.password() == "from-env"
+    empty = Lavalink(
+        base_url="http://127.0.0.1:2333",
+        password_file=str(tmp_path / "missing"),
+    )
+    monkeypatch.delenv("LAVALINK_PASSWORD", raising=False)
+    assert empty.password() == ""
+    assert empty.available() is False
+
+
+def test_configure_logging_with_format_reformats_handlers():
+    logger = logging.getLogger("rootbot.bot")
+    handler = logging.StreamHandler()
+    logger.addHandler(handler)
+    try:
+        configure_logging(fmt="%(message)s")
+        assert isinstance(handler.formatter, RedactingFormatter)
+    finally:
+        logger.removeHandler(handler)
