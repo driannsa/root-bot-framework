@@ -171,3 +171,137 @@ def test_poll_loop_shutdown_drains_a_blocked_dispatch():
         assert bot._waiters == []
 
     asyncio.run(scenario())
+
+
+# --- Item 2: per-command permission checks (T4.1 gap, T4.7 gap) ----
+
+OWNER = "eeeeeeee-9999-4999-8999-999999999999"
+
+
+def _plain_bot(**cfg_kwargs):
+    api = FakeRootApi(
+        self_id=BOTID,
+        communities=[fake_community(CA, "Alpha")],
+        channels={CA: [fake_channel(TA, "general", 1, CA)]},
+    )
+    cfg = BotConfig(community_id=CA, container_id=TA, **cfg_kwargs)
+    bot = Bot(api=api, config=cfg, clock=FakeClock())
+    bot.watcher = _ScriptedWatcher([])
+    return bot
+
+
+def _replies(bot):
+    return [text for _cid, text in bot.watcher.sent]
+
+
+def test_requires_allows_and_denies_with_reply():
+    async def scenario():
+        bot = _plain_bot()
+        ran = []
+        allowed = {"yes": False}
+
+        @bot.command(
+            "mod",
+            requires=lambda ctx: allowed["yes"],
+            denied_reply="Moderators only.",
+        )
+        async def mod(ctx):
+            ran.append(ctx.author_id)
+
+        assert await bot.dispatch(_msg("!mod", USER_A, "m1")) is False
+        assert ran == []
+        assert _replies(bot) == ["Moderators only."]
+        allowed["yes"] = True
+        assert await bot.dispatch(_msg("!mod", USER_A, "m2")) is True
+        assert ran == [USER_A]
+
+    asyncio.run(scenario())
+
+
+def test_requires_denial_without_reply_is_silent():
+    async def scenario():
+        bot = _plain_bot()
+
+        @bot.command("mod", requires=lambda ctx: False)
+        async def mod(ctx):
+            raise AssertionError("handler must not run")
+
+        assert await bot.dispatch(_msg("!mod", USER_A, "m1")) is False
+        assert _replies(bot) == []
+
+    asyncio.run(scenario())
+
+
+def test_requires_with_is_owner_uses_the_owner_concept():
+    async def scenario():
+        bot = _plain_bot(owner_id=OWNER)
+        ran = []
+
+        @bot.command("admin", requires=lambda ctx: ctx.is_owner)
+        async def admin(ctx):
+            ran.append(ctx.author_id)
+
+        assert await bot.dispatch(_msg("!admin", USER_A, "m1")) is False
+        assert await bot.dispatch(_msg("!admin", OWNER, "m2")) is True
+        assert ran == [OWNER]
+
+    asyncio.run(scenario())
+
+
+def test_denied_attempt_does_not_consume_cooldown():
+    async def scenario():
+        bot = _plain_bot()
+        allowed = {"yes": False}
+        ran = []
+
+        @bot.command("mod", cooldown=60.0, requires=lambda ctx: allowed["yes"])
+        async def mod(ctx):
+            ran.append(True)
+
+        assert await bot.dispatch(_msg("!mod", USER_A, "m1")) is False
+        allowed["yes"] = True
+        # Had the denial consumed the 60s cooldown, this would be
+        # refused as well; permission runs first, so it executes.
+        assert await bot.dispatch(_msg("!mod", USER_A, "m2")) is True
+        assert ran == [True]
+
+    asyncio.run(scenario())
+
+
+def test_bot_requires_reports_the_missing_capability():
+    async def scenario():
+        bot = _plain_bot()
+        ran = []
+
+        def bot_check(ctx):
+            if ctx.community_id == CA:
+                return "the manage-messages permission"
+            return None
+
+        @bot.command("purge", bot_requires=bot_check)
+        async def purge(ctx):
+            ran.append(True)
+
+        assert await bot.dispatch(_msg("!purge", USER_A, "m1")) is False
+        assert ran == []
+        assert _replies(bot) == [
+            "I can't run !purge here: I am missing the manage-messages permission."
+        ]
+
+    asyncio.run(scenario())
+
+
+def test_bot_requires_satisfied_runs_the_handler():
+    async def scenario():
+        bot = _plain_bot()
+        ran = []
+
+        @bot.command("purge", bot_requires=lambda ctx: None)
+        async def purge(ctx):
+            ran.append(True)
+
+        assert await bot.dispatch(_msg("!purge", USER_A, "m1")) is True
+        assert ran == [True]
+        assert _replies(bot) == []
+
+    asyncio.run(scenario())

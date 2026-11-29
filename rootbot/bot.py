@@ -44,6 +44,14 @@ EVENTS = (
 
 HandlerFn = Callable[["Context"], Awaitable[Any]]
 HookFn = Callable[["Context"], Awaitable[Any]]
+# A caller-permission predicate for one command (T4.1): True lets
+# the call through. ``ctx.is_owner`` is the common building block.
+PermissionCheck = Callable[["Context"], bool]
+# A bot-side permission predicate for one command (T4.7): returns
+# None when the bot itself holds what the command needs, or the
+# name of the missing capability ("the manage-messages
+# permission") so dispatch can reply with it verbatim.
+BotPermissionCheck = Callable[["Context"], str | None]
 
 
 @dataclass
@@ -84,6 +92,17 @@ class Command:
     ``cooldown_scope`` decides what a cooldown is keyed on: ``"user"``
     (the default, per author), ``"community"`` (shared across a
     community) or ``"global"`` (one cooldown for the whole bot).
+
+    ``requires`` is a per-command caller-permission predicate
+    (T4.1): when it returns False the handler never runs, and
+    ``denied_reply`` (if set) is sent back so the refusal is visible.
+    ``bot_requires`` is the bot-side counterpart (T4.7): it returns
+    None when the bot itself holds what the command needs, or the
+    name of the missing capability, which dispatch replies with.
+    Root's API exposes no permission data for the bot account (see
+    the Phase 5 follow-up compliance note), so both predicates are
+    the bot author's own checks against what the framework can see:
+    the context, the cache, the bot's configuration and state.
     """
 
     name: str
@@ -94,6 +113,9 @@ class Command:
     aliases: tuple[str, ...] = ()
     owner_only: bool = False
     cooldown_scope: str = "user"
+    requires: PermissionCheck | None = None
+    bot_requires: BotPermissionCheck | None = None
+    denied_reply: str | None = None
 
 
 class Context:
@@ -117,6 +139,12 @@ class Context:
     @property
     def community(self) -> Community | None:
         return self.bot.get_community(self.community_id)
+
+    @property
+    def is_owner(self) -> bool:
+        """True when the author is the configured bot owner (T4.7)."""
+        owner_id = self.bot.config.owner_id
+        return bool(owner_id) and self.author_id == owner_id
 
     async def reply(self, text: str) -> str | None:
         return await self.bot.say(self.container_id, text)
@@ -324,6 +352,9 @@ class Bot:
         aliases: tuple[str, ...] = (),
         owner_only: bool = False,
         cooldown_scope: str = "user",
+        requires: PermissionCheck | None = None,
+        bot_requires: BotPermissionCheck | None = None,
+        denied_reply: str | None = None,
     ) -> Callable[[HandlerFn], HandlerFn]: ...
 
     def command(
@@ -336,6 +367,9 @@ class Bot:
         aliases: tuple[str, ...] = (),
         owner_only: bool = False,
         cooldown_scope: str = "user",
+        requires: PermissionCheck | None = None,
+        bot_requires: BotPermissionCheck | None = None,
+        denied_reply: str | None = None,
     ) -> Any:
         if callable(name):
             fn = name
@@ -353,6 +387,9 @@ class Bot:
                 tuple(aliases),
                 owner_only,
                 cooldown_scope,
+                requires,
+                bot_requires,
+                denied_reply,
             )
             return fn
 
@@ -368,6 +405,9 @@ class Bot:
         aliases: tuple[str, ...],
         owner_only: bool,
         cooldown_scope: str = "user",
+        requires: PermissionCheck | None = None,
+        bot_requires: BotPermissionCheck | None = None,
+        denied_reply: str | None = None,
     ) -> None:
         if cooldown_scope not in COOLDOWN_SCOPES:
             raise ValueError(
@@ -383,6 +423,9 @@ class Bot:
             aliases=aliases,
             owner_only=owner_only,
             cooldown_scope=cooldown_scope,
+            requires=requires,
+            bot_requires=bot_requires,
+            denied_reply=denied_reply,
         )
         self.commands[name] = cmd
         for alias in aliases:
@@ -786,6 +829,26 @@ class Bot:
                 f"{prefix}{cmd.name} is disabled in this community.",
             )
             return False
+        if cmd.requires is not None and not cmd.requires(ctx):
+            log.info(
+                f"serve: command {prefix}{name} refused by its "
+                f"permission check for {message.user_id}"
+            )
+            if cmd.denied_reply:
+                await self.say(ctx.container_id, cmd.denied_reply)
+            return False
+        if cmd.bot_requires is not None:
+            missing = cmd.bot_requires(ctx)
+            if missing is not None:
+                log.info(
+                    f"serve: command {prefix}{name} blocked: the bot "
+                    f"is missing {missing}"
+                )
+                await self.say(
+                    ctx.container_id,
+                    f"I can't run {prefix}{cmd.name} here: I am missing {missing}.",
+                )
+                return False
         remaining = self._cooldown_blocked(cmd, ctx)
         if remaining > 0:
             log.info(
