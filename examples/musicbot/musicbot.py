@@ -1456,7 +1456,9 @@ async def main():
         return
     backend, url, jwt = api.session_create(cfg["community_id"], cfg["container_id"])
     print("backend:", backend)
-    print("livekit url:", url)
+    # Host only, never a full URL (Std section 4): URLs in this
+    # path can carry signed query strings.
+    print("livekit host:", urlparse(url).hostname)
     player = Player(url, jwt)
     await player.connect()
     print("joined room as:", player.room.local_participant.identity)
