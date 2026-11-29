@@ -21,6 +21,9 @@ from rootbot.errors import (
     RateLimitError,
     RootBotError,
     TokenMissingError,
+    VoiceBusyError,
+    VoiceJoinError,
+    VoicePlaybackError,
     WaitTimeoutError,
 )
 from rootbot.models import (
@@ -39,7 +42,10 @@ from rootbot.plugins import (
     PluginContext,
     PluginInfo,
     PluginState,
+    VoiceConnection,
+    VoiceFacade,
 )
+from rootbot.voiceio import FinishReason, VoiceEvent
 
 __version__ = "0.2.0"
 
@@ -57,6 +63,7 @@ __all__ = [
     "Context",
     "ConversionError",
     "EntityCache",
+    "FinishReason",
     "Health",
     "Member",
     "Message",
@@ -84,7 +91,13 @@ __all__ = [
     "TokenMissingError",
     "Track",
     "User",
+    "VoiceBusyError",
+    "VoiceConnection",
+    "VoiceEvent",
+    "VoiceFacade",
+    "VoiceJoinError",
     "VoiceMember",
+    "VoicePlaybackError",
     "WaitTimeoutError",
     "load_config",
     "load_token",

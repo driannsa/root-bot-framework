@@ -3,7 +3,7 @@
   "APIError": "APIError(message: str, status: int | None = None, service: str | None = None, method: str | None = None) -> None",
   "AuthError": "AuthError",
   "Bot": "Bot(token: str | None = None, api: rootbot.client.RootApi | None = None, config: rootbot.config.BotConfig | None = None, clock: rootbot.clock.Clock | collections.abc.Callable[[], float] | None = None)",
-  "BotConfig": "BotConfig(token: rootbot.config.SecretStr | None = None, prefix: str = '!', community_id: str | None = None, container_id: str | None = None, communities: list[typing.Any] = <factory>, plugins: list[typing.Any] = <factory>, error_reply: str | None = None, poll_seconds: float = 2.0, rescan_seconds: float = 60.0, request_timeout: float = 30.0, shutdown_timeout: float = 5.0, send_queue_size: int = 100, max_inflight_dispatches: int = 32, max_pending_asks_per_user: int = 1, plugin_setup_timeout: float = 30.0, plugin_teardown_timeout: float = 10.0, plugin_task_cancel_timeout: float = 5.0, payload_dir: str | None = None, owner_id: str | None = None, auto_help: bool = True, allow_mass_mentions: bool = False, settings_file: str | None = None, message_limit: int = 2000, cooldown_reply: str | None = None, extra: dict[str, typing.Any] = <factory>) -> None",
+  "BotConfig": "BotConfig(token: rootbot.config.SecretStr | None = None, prefix: str = '!', community_id: str | None = None, container_id: str | None = None, communities: list[typing.Any] = <factory>, plugins: list[typing.Any] = <factory>, error_reply: str | None = None, poll_seconds: float = 2.0, rescan_seconds: float = 60.0, request_timeout: float = 30.0, shutdown_timeout: float = 5.0, send_queue_size: int = 100, max_inflight_dispatches: int = 32, max_pending_asks_per_user: int = 1, plugin_setup_timeout: float = 30.0, plugin_teardown_timeout: float = 10.0, plugin_task_cancel_timeout: float = 5.0, plugin_voice_timeout: float = 15.0, payload_dir: str | None = None, owner_id: str | None = None, auto_help: bool = True, allow_mass_mentions: bool = False, settings_file: str | None = None, message_limit: int = 2000, cooldown_reply: str | None = None, extra: dict[str, typing.Any] = <factory>) -> None",
   "Channel": "Channel(id: str, name: str | None = None, type: int | None = None, members: list[str] = <factory>, community_id: str | None = None) -> None",
   "Clock": "Clock(*args, **kwargs)",
   "Command": "Command(name: str, handler: collections.abc.Callable[['Context'], collections.abc.Awaitable[typing.Any]], brief: str = '', usage: str = '', cooldown: float = 0.0, aliases: tuple[str, ...] = (), owner_only: bool = False, cooldown_scope: str = 'user', requires: collections.abc.Callable[['Context'], bool] | None = None, bot_requires: collections.abc.Callable[['Context'], str | None] | None = None, denied_reply: str | None = None) -> None",
@@ -12,6 +12,7 @@
   "Context": "Context(bot: rootbot.bot.Bot, message: rootbot.models.Message, command: str, args: str)",
   "ConversionError": "ConversionError(message: str, value: str | None = None, kind: str | None = None) -> None",
   "EntityCache": "EntityCache(maxsize: int = 1024)",
+  "FinishReason": "FinishReason(enum: ENDED,STOPPED,FAILED,DROPPED)",
   "Health": "Health(running: bool, last_poll_age: float | None, healthy: bool, dispatch_inflight: int = 0, dispatch_waiting: int = 0, dispatch_saturated: bool = False, poll_consecutive_errors: int = 0, last_poll_error: str | None = None, last_poll_error_age: float | None = None, poll_failing: bool = False) -> None",
   "Member": "Member(user_id: str, community_id: str | None = None, name: str | None = None, roles: list[typing.Any] = <factory>) -> None",
   "Message": "Message(id: str, user_id: str | None = None, user_name: str | None = None, content: str | None = None, container_id: str | None = None, community_id: str | None = None) -> None",
@@ -40,7 +41,13 @@
   "TokenMissingError": "TokenMissingError",
   "Track": "Track(title: str, url: str, duration: int | None = None, author: str | None = None) -> None",
   "User": "User(id: str, name: str | None = None) -> None",
+  "VoiceBusyError": "VoiceBusyError",
+  "VoiceConnection": "VoiceConnection(bot: Any, plugin_name: str, community_id: str, channel_id: str, player: rootbot.voiceio.VoicePlayer) -> None",
+  "VoiceEvent": "VoiceEvent(enum: DROPPED,RECONNECTED,GAVE_UP)",
+  "VoiceFacade": "VoiceFacade(bot: Any, record: rootbot.plugins._PluginRecord) -> None",
+  "VoiceJoinError": "VoiceJoinError",
   "VoiceMember": "VoiceMember(user_id: str, channel_id: str | None = None, community_id: str | None = None, is_muted: bool = False, is_deafened: bool = False, is_video: bool = False, is_screen: bool = False) -> None",
+  "VoicePlaybackError": "VoicePlaybackError",
   "WaitTimeoutError": "WaitTimeoutError",
   "load_config": "load_config(env_file: str | None = None, json_file: str | None = None) -> rootbot.config.BotConfig",
   "load_token": "load_token(env_file: str | None = None) -> str"
@@ -64,7 +71,7 @@
   "SystemClock": "SystemClock()"
  },
  "rootbot.config": {
-  "BotConfig": "BotConfig(token: rootbot.config.SecretStr | None = None, prefix: str = '!', community_id: str | None = None, container_id: str | None = None, communities: list[typing.Any] = <factory>, plugins: list[typing.Any] = <factory>, error_reply: str | None = None, poll_seconds: float = 2.0, rescan_seconds: float = 60.0, request_timeout: float = 30.0, shutdown_timeout: float = 5.0, send_queue_size: int = 100, max_inflight_dispatches: int = 32, max_pending_asks_per_user: int = 1, plugin_setup_timeout: float = 30.0, plugin_teardown_timeout: float = 10.0, plugin_task_cancel_timeout: float = 5.0, payload_dir: str | None = None, owner_id: str | None = None, auto_help: bool = True, allow_mass_mentions: bool = False, settings_file: str | None = None, message_limit: int = 2000, cooldown_reply: str | None = None, extra: dict[str, typing.Any] = <factory>) -> None",
+  "BotConfig": "BotConfig(token: rootbot.config.SecretStr | None = None, prefix: str = '!', community_id: str | None = None, container_id: str | None = None, communities: list[typing.Any] = <factory>, plugins: list[typing.Any] = <factory>, error_reply: str | None = None, poll_seconds: float = 2.0, rescan_seconds: float = 60.0, request_timeout: float = 30.0, shutdown_timeout: float = 5.0, send_queue_size: int = 100, max_inflight_dispatches: int = 32, max_pending_asks_per_user: int = 1, plugin_setup_timeout: float = 30.0, plugin_teardown_timeout: float = 10.0, plugin_task_cancel_timeout: float = 5.0, plugin_voice_timeout: float = 15.0, payload_dir: str | None = None, owner_id: str | None = None, auto_help: bool = True, allow_mass_mentions: bool = False, settings_file: str | None = None, message_limit: int = 2000, cooldown_reply: str | None = None, extra: dict[str, typing.Any] = <factory>) -> None",
   "SecretStr": "SecretStr(value: str) -> None",
   "load_config": "load_config(env_file: str | None = None, json_file: str | None = None) -> rootbot.config.BotConfig",
   "load_token": "load_token(env_file: str | None = None) -> str"
@@ -97,6 +104,9 @@
   "RootBotError": "RootBotError",
   "TokenMissingError": "TokenMissingError",
   "TooManyWaitersError": "TooManyWaitersError",
+  "VoiceBusyError": "VoiceBusyError",
+  "VoiceJoinError": "VoiceJoinError",
+  "VoicePlaybackError": "VoicePlaybackError",
   "WaitTimeoutError": "WaitTimeoutError"
  },
  "rootbot.logging": {
@@ -134,7 +144,9 @@
   "PluginContext": "PluginContext(bot: Any, record: rootbot.plugins._PluginRecord) -> None",
   "PluginInfo": "PluginInfo(name: str, version: str, state: rootbot.plugins.PluginState, module: str | None = None, error: str | None = None) -> None",
   "PluginState": "PluginState(enum: LOADING,LOADED,FAILED)",
-  "PluginStorage": "PluginStorage(data: dict[str, typing.Any]) -> None"
+  "PluginStorage": "PluginStorage(data: dict[str, typing.Any]) -> None",
+  "VoiceConnection": "VoiceConnection(bot: Any, plugin_name: str, community_id: str, channel_id: str, player: rootbot.voiceio.VoicePlayer) -> None",
+  "VoiceFacade": "VoiceFacade(bot: Any, record: rootbot.plugins._PluginRecord) -> None"
  },
  "rootbot.settings": {
   "CommunitySettings": "CommunitySettings(prefix: str | None = None, disabled_commands: frozenset[str] = <factory>, disabled_plugins: frozenset[str] = <factory>, autoplay: bool | None = None, idle_leave_seconds: int | None = None) -> None",
@@ -160,14 +172,17 @@
  },
  "rootbot.voice": {
   "Player": "Player(url: str, jwt: str)",
-  "scale_pcm": "scale_pcm(data: bytes, gain: float) -> bytes"
+  "scale_pcm": "scale_pcm(data: bytes, gain: float) -> bytes",
+  "url_to_pcm_args": "url_to_pcm_args(url: str, seek: float = 0) -> list[str]"
  },
  "rootbot.voiceio": {
   "AudioSource": "AudioSource(*args, **kwargs)",
   "ChunkedStreamSource": "ChunkedStreamSource(stream: IO[bytes], chunk_size: int) -> None",
+  "FinishReason": "FinishReason(enum: ENDED,STOPPED,FAILED,DROPPED)",
   "OwnedProcess": "OwnedProcess(proc: subprocess.Popen[bytes], name: str = '') -> None",
   "PlaybackState": "PlaybackState(enum: IDLE,PLAYING,PAUSED)",
   "TrackProvider": "TrackProvider(*args, **kwargs)",
+  "VoiceEvent": "VoiceEvent(enum: DROPPED,RECONNECTED,GAVE_UP)",
   "VoicePlayer": "VoicePlayer(*args, **kwargs)",
   "VoiceSession": "VoiceSession(*args, **kwargs)",
   "live_processes": "live_processes() -> list[rootbot.voiceio.OwnedProcess]",
