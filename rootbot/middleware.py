@@ -9,7 +9,7 @@ from rootbot.logging import get_logger
 if TYPE_CHECKING:
     from rootbot.bot import Context
 
-__all__ = ["logging_middleware", "rate_limit_middleware"]
+__all__ = ["logging_middleware", "permission_middleware", "rate_limit_middleware"]
 
 NextFn = Callable[[], Awaitable[object]]
 Middleware = Callable[["Context", NextFn], Awaitable[object]]
@@ -30,6 +30,29 @@ def logging_middleware(logger: logging.Logger | None = None) -> Middleware:
             raise
         log.info(f"serve: middleware: {ctx.command} done")
         return result
+
+    return middleware
+
+
+def permission_middleware(
+    check: Callable[["Context"], bool],
+    reply: str | None = None,
+) -> Middleware:
+    """Gate every command behind a predicate on the context.
+
+    When ``check(ctx)`` is false the handler never runs; ``reply`` (if
+    given) is sent back so the refusal is visible instead of silent.
+    For a single command, prefer the per-command ``owner_only`` flag;
+    this built-in is for rules that span commands (owner-only bots,
+    allow-listed communities, maintenance mode).
+    """
+
+    async def middleware(ctx: "Context", nxt: NextFn) -> object:
+        if not check(ctx):
+            if reply:
+                await ctx.reply(reply)
+            return None
+        return await nxt()
 
     return middleware
 

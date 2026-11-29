@@ -267,3 +267,117 @@ def test_rest_from_and_rest_converter():
             convert("bogus", "x")
 
     asyncio.run(scenario())
+
+
+# --- T4.2: middleware pipeline semantics + permission built-in ---
+
+
+def test_middleware_ordering_wraps_handler():
+    async def scenario():
+        bot, _api = wired_bot()
+        order = []
+
+        async def first(ctx, nxt):
+            order.append("first-in")
+            result = await nxt()
+            order.append("first-out")
+            return result
+
+        async def second(ctx, nxt):
+            order.append("second-in")
+            result = await nxt()
+            order.append("second-out")
+            return result
+
+        bot.use(first)
+        bot.use(second)
+
+        @bot.command("ping")
+        async def ping(ctx):
+            order.append("handler")
+            return "pong"
+
+        assert await bot.dispatch(msg("!ping"))
+        assert order == [
+            "first-in",
+            "second-in",
+            "handler",
+            "second-out",
+            "first-out",
+        ]
+
+    asyncio.run(scenario())
+
+
+def test_middleware_short_circuit_skips_handler():
+    async def scenario():
+        bot, _api = wired_bot()
+        ran = []
+
+        async def blocker(ctx, nxt):
+            return None  # never calls nxt: the pipeline stops here
+
+        bot.use(blocker)
+
+        @bot.command("ping")
+        async def ping(ctx):
+            ran.append(True)
+
+        assert await bot.dispatch(msg("!ping"))  # dispatch still counts it
+        assert ran == []
+
+    asyncio.run(scenario())
+
+
+def test_middleware_error_is_contained_by_dispatch():
+    async def scenario():
+        bot, _api = wired_bot(error_reply="Something went wrong.")
+        ran = []
+
+        async def flaky(ctx, nxt):
+            if ctx.command == "boom":
+                raise RuntimeError("middleware exploded internally")
+            return await nxt()
+
+        bot.use(flaky)
+
+        @bot.command("boom")
+        async def boom(ctx):
+            ran.append("boom")
+
+        @bot.command("ping")
+        async def ping(ctx):
+            ran.append("ping")
+
+        await bot.dispatch(msg("!boom", mid="a"))
+        assert ran == []  # handler never ran
+        assert replies(bot) == ["Something went wrong."]  # no internals leak
+        await bot.dispatch(msg("!ping", mid="b"))
+        assert ran == ["ping"]  # the bot is unharmed
+
+    asyncio.run(scenario())
+
+
+def test_permission_middleware_allows_and_denies():
+    async def scenario():
+        from rootbot.middleware import permission_middleware
+
+        bot, _api = wired_bot()
+        ran = []
+        bot.use(
+            permission_middleware(
+                lambda ctx: ctx.author_id == OWNER, reply="Owners only."
+            )
+        )
+
+        @bot.command("ping")
+        async def ping(ctx):
+            ran.append(ctx.author_id)
+
+        await bot.dispatch(msg("!ping", user=USER, mid="a"))
+        assert ran == []
+        assert replies(bot) == ["Owners only."]
+        await bot.dispatch(msg("!ping", user=OWNER, mid="b"))
+        assert ran == [OWNER]
+
+    asyncio.run(scenario())
