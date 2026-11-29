@@ -695,12 +695,16 @@ def test_owner_commands_registered_only_with_owner():
     assert "status" in bot.commands
     assert "shutdown" in bot.commands
     assert bot.commands["status"].owner_only
-    assert "reload" not in bot.commands  # Phase 6: needs the plugin system
+    # Phase 6 (T6.4): reload joins status/shutdown now that the
+    # plugin system exists; Phase 4 pinned its absence until then.
+    assert "reload" in bot.commands
+    assert bot.commands["reload"].owner_only
 
     bot2, _api2 = wired_bot()
     bot2._ensure_owner_commands()
     assert "status" not in bot2.commands
     assert "shutdown" not in bot2.commands
+    assert "reload" not in bot2.commands
 
 
 def test_owner_status_refused_for_non_owner_and_replies_for_owner():
