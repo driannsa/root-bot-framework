@@ -83,7 +83,7 @@ def test_core_modules_do_not_import_wire():
     from pathlib import Path
 
     root = Path(__file__).resolve().parent.parent
-    for rel in ("rootbot/bot.py", "examples/echobot/echobot.py"):
+    for rel in ("rootbot/core/bot.py", "examples/echobot/echobot.py"):
         tree = ast.parse((root / rel).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             names = []

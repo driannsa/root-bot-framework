@@ -74,7 +74,8 @@ from rootbot.voiceio import FinishReason, PlaybackState, VoiceEvent, VoicePlayer
 if TYPE_CHECKING:
     import logging
 
-    from rootbot.bot import (
+    from rootbot.clock import Clock
+    from rootbot.core.bot import (
         Bot,
         BotPermissionCheck,
         Command,
@@ -82,7 +83,6 @@ if TYPE_CHECKING:
         HookFn,
         PermissionCheck,
     )
-    from rootbot.clock import Clock
     from rootbot.middleware import Middleware
     from rootbot.settings import CommunitySettings
 
@@ -949,7 +949,7 @@ class PluginContext:
 
     def __init__(self, bot: Any, record: _PluginRecord) -> None:
         # ``bot`` is the Bot that owns the record; it is annotated
-        # loosely here because rootbot.bot imports this module (the
+        # loosely here because rootbot.core.bot imports this module (the
         # precise type lives on the attribute, checked internally).
         # Plugins never construct a PluginContext: the framework
         # builds one per plugin and hands it to setup/teardown.
@@ -1019,7 +1019,7 @@ class PluginContext:
     ) -> Any:
         """Register a command, attributed to this plugin.
 
-        Mirrors :meth:`rootbot.bot.Bot.command` exactly; the only
+        Mirrors :meth:`rootbot.core.bot.Bot.command` exactly; the only
         difference is attribution, which is what lets unload remove
         the command and per-community settings disable it.
         """

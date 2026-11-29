@@ -8,8 +8,8 @@ import sys
 import time
 from urllib.parse import urlparse
 
-from rootbot.bot import Bot
 from rootbot.config import BotConfig, load_token
+from rootbot.core.bot import Bot
 from rootbot.core.client import RetryPolicy, RootApi
 from rootbot.core.models import Message
 from rootbot.errors import TokenMissingError, VoicePlaybackError

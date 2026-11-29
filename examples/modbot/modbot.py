@@ -1,4 +1,4 @@
-from rootbot.bot import Bot
+from rootbot.core.bot import Bot
 
 BANNED_WORDS = ["spamword", "badword"]
 

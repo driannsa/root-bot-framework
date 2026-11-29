@@ -104,7 +104,9 @@ def test_examples_use_only_public_api():
 
 
 def test_bot_core_does_not_import_wire():
-    tree = ast.parse((REPO_ROOT / "rootbot" / "bot.py").read_text(encoding="utf-8"))
+    tree = ast.parse(
+        (REPO_ROOT / "rootbot" / "core" / "bot.py").read_text(encoding="utf-8")
+    )
     offenders = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -117,7 +119,7 @@ def test_bot_core_does_not_import_wire():
             and "wire" in node.module.split(".")
         ):
             offenders.append(node.module)
-    assert not offenders, f"rootbot/bot.py imports wire directly: {offenders}"
+    assert not offenders, f"rootbot/core/bot.py imports wire directly: {offenders}"
 
 
 def current_surface():

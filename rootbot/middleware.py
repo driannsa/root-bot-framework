@@ -7,7 +7,7 @@ from rootbot.clock import Clock, monotonic_of
 from rootbot.logging import get_logger
 
 if TYPE_CHECKING:
-    from rootbot.bot import Context
+    from rootbot.core.bot import Context
 
 __all__ = ["logging_middleware", "permission_middleware", "rate_limit_middleware"]
 

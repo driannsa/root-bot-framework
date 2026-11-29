@@ -22,8 +22,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.modules.setdefault("livekit", types.ModuleType("livekit"))
 sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
 
-from rootbot.bot import Bot
 from rootbot.config import BotConfig
+from rootbot.core.bot import Bot
 from rootbot.errors import ConfigError
 from rootbot.testing import (
     FakeClock,

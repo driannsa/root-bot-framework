@@ -30,8 +30,8 @@ sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
 
 from examples.musicbot import musicbot as bot_module
 from examples.musicbot.musicbot import ServeBot
-from rootbot.bot import Bot, Health
 from rootbot.config import BotConfig
+from rootbot.core.bot import Bot, Health
 from rootbot.testing import (
     FakeClock,
     FakePlayer,
