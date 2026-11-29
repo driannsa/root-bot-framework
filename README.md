@@ -10,6 +10,37 @@ The docs carry a
 [done/deferred mapping](https://driannsa.github.io/root-bot-framework/reference/standards)
 for the engineering standard this codebase is reviewed against.
 
+## Read this first: the risks
+
+<!-- OWNER-CONFIRMED WORDING PENDING: the paragraph on Root's own
+     terms goes here once the owner confirms the exact text. Do not
+     paraphrase Root's Terms of Use in the meantime. -->
+
+- **Use a throwaway account, never your main.** The bot is the
+  account it runs as: a normal Root user account, driven
+  headlessly. Give it a dedicated alt with nothing paid attached
+  and nothing you would miss. If the account is banned or lost,
+  everything attached to it is gone with it.
+- **The token is a full login.** The Bearer token this framework
+  runs on can do anything the account can do. Treat it like a
+  password: keep it in the environment or in a `.env` file that
+  is never committed, never paste it into chats, logs or issue
+  reports, and treat the account as compromised if the token
+  leaks.
+- **YouTube paths carry YouTube's rules.** The music example
+  reaches YouTube through a Lavalink sidecar and yt-dlp, and
+  that use is subject to YouTube's Terms of Service; direct
+  access from server IPs is bot-checked, which is why the
+  sidecar and a burner Google account exist. What you fetch
+  and play is your responsibility.
+- **Live streams are not supported.** The playback URL fetcher
+  rejects playlists (HLS/DASH), so live streams do not play.
+  Whether and how live support should work is an open,
+  undecided question; ordinary tracks and recorded streams are
+  unaffected.
+
+Unofficial project, not affiliated with Root Communications, Inc.
+
 ## Architecture
 
 - `rootbot/bot.py`, `Bot`: the framework core. Owns the client,

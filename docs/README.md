@@ -24,7 +24,7 @@ features:
     details: Queue, search picker, playlists, smart shuffle, autoplay, loop modes, follow-me voice joins, and TUI text cards, built only on the public library API, to show what the framework can do.
   - title: Multi-community by default
     details: The bot discovers every community the account belongs to (ListMine), watches all their channels, rescans every 60 seconds, and follows each command author into their own voice channel.
-footer: Use a throwaway alt account only, Root's Terms of Use ban automated use. See the Limits page.
+footer: Use a throwaway alt account only, Root's Terms of Use ban automated use. See the Limits page. Unofficial project, not affiliated with Root Communications, Inc.
 ---
 
 <div class="term-card">
