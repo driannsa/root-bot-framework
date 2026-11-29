@@ -35,8 +35,10 @@
   "RetryPolicy": "RetryPolicy(max_attempts: int = 3, base_delay: float = 0.5, max_delay: float = 8.0) -> None",
   "Role": "Role(id: str, name: str | None = None, community_id: str | None = None) -> None",
   "RootApi": "RootApi(token: str, retry: rootbot.client.RetryPolicy | None = None, sleep: collections.abc.Callable[[float], None] | None = None, rand: collections.abc.Callable[[], float] | None = None, timeout: float = 30, record_dir: str | None = None)",
+  "RootBotDeprecationWarning": "RootBotDeprecationWarning",
   "RootBotError": "RootBotError",
   "SecretStr": "SecretStr(value: str) -> None",
+  "SetupError": "SetupError(entry: rootbot.diagnostics.SetupErrorEntry, detail: str | None = None) -> None",
   "SystemClock": "SystemClock()",
   "TokenMissingError": "TokenMissingError",
   "Track": "Track(title: str, url: str, duration: int | None = None, author: str | None = None) -> None",
@@ -51,7 +53,9 @@
   "VoiceUrlRejectedError": "VoiceUrlRejectedError",
   "WaitTimeoutError": "WaitTimeoutError",
   "load_config": "load_config(env_file: str | None = None, json_file: str | None = None) -> rootbot.config.BotConfig",
-  "load_token": "load_token(env_file: str | None = None) -> str"
+  "load_token": "load_token(env_file: str | None = None) -> str",
+  "run_preflight": "run_preflight(config: rootbot.config.BotConfig | None = None) -> None",
+  "warn_deprecated": "warn_deprecated(what: str, *, replacement: str | None = None, removal: str, stacklevel: int = 2) -> None"
  },
  "rootbot.bot": {
   "Bot": "Bot(token: str | None = None, api: rootbot.client.RootApi | None = None, config: rootbot.config.BotConfig | None = None, clock: rootbot.clock.Clock | collections.abc.Callable[[], float] | None = None)",
@@ -73,6 +77,7 @@
  },
  "rootbot.config": {
   "BotConfig": "BotConfig(token: rootbot.config.SecretStr | None = None, prefix: str = '!', community_id: str | None = None, container_id: str | None = None, communities: list[typing.Any] = <factory>, plugins: list[typing.Any] = <factory>, error_reply: str | None = None, poll_seconds: float = 2.0, rescan_seconds: float = 60.0, request_timeout: float = 30.0, shutdown_timeout: float = 5.0, send_queue_size: int = 100, max_inflight_dispatches: int = 32, max_pending_asks_per_user: int = 1, plugin_setup_timeout: float = 30.0, plugin_teardown_timeout: float = 10.0, plugin_task_cancel_timeout: float = 5.0, plugin_voice_timeout: float = 15.0, allow_private_hosts: list[str] = <factory>, voice_url_ports: list[int] = <factory>, voice_url_max_bytes: int = 536870912, voice_url_connect_timeout: float = 10.0, voice_url_idle_timeout: float = 15.0, payload_dir: str | None = None, owner_id: str | None = None, auto_help: bool = True, allow_mass_mentions: bool = False, settings_file: str | None = None, message_limit: int = 2000, cooldown_reply: str | None = None, extra: dict[str, typing.Any] = <factory>) -> None",
+  "CONFIG_KEY_ALIASES": "CONFIG_KEY_ALIASES",
   "SecretStr": "SecretStr(value: str) -> None",
   "load_config": "load_config(env_file: str | None = None, json_file: str | None = None) -> rootbot.config.BotConfig",
   "load_token": "load_token(env_file: str | None = None) -> str"
@@ -85,6 +90,20 @@
   "parse_int": "parse_int(text: str) -> int",
   "parse_rest": "parse_rest(text: str) -> str",
   "parse_str": "parse_str(text: str) -> str"
+ },
+ "rootbot.deprecation": {
+  "RootBotDeprecationWarning": "RootBotDeprecationWarning",
+  "enable_deprecation_logging": "enable_deprecation_logging() -> None",
+  "next_minor_version": "next_minor_version(version: str) -> str",
+  "resolve_aliased_keys": "resolve_aliased_keys(data: collections.abc.Mapping[str, typing.Any], aliases: collections.abc.Mapping[str, str], *, removal: str) -> dict[str, typing.Any]",
+  "warn_deprecated": "warn_deprecated(what: str, *, replacement: str | None = None, removal: str, stacklevel: int = 2) -> None"
+ },
+ "rootbot.diagnostics": {
+  "SETUP_ERRORS": "SETUP_ERRORS",
+  "SetupError": "SetupError(entry: rootbot.diagnostics.SetupErrorEntry, detail: str | None = None) -> None",
+  "SetupErrorEntry": "SetupErrorEntry(id: str, key: str, condition: str, message: str) -> None",
+  "entry_for_id": "entry_for_id(error_id: str) -> rootbot.diagnostics.SetupErrorEntry",
+  "run_preflight": "run_preflight(config: rootbot.config.BotConfig | None = None) -> None"
  },
  "rootbot.errors": {
   "APIError": "APIError(message: str, status: int | None = None, service: str | None = None, method: str | None = None) -> None",

@@ -3,6 +3,8 @@ from rootbot.cache import EntityCache
 from rootbot.client import RetryPolicy, RootApi
 from rootbot.clock import Clock, SystemClock
 from rootbot.config import BotConfig, SecretStr, load_config, load_token
+from rootbot.deprecation import RootBotDeprecationWarning, warn_deprecated
+from rootbot.diagnostics import SetupError, run_preflight
 from rootbot.errors import (
     APIError,
     AuthError,
@@ -86,8 +88,10 @@ __all__ = [
     "RetryPolicy",
     "Role",
     "RootApi",
+    "RootBotDeprecationWarning",
     "RootBotError",
     "SecretStr",
+    "SetupError",
     "SystemClock",
     "TokenMissingError",
     "Track",
@@ -103,4 +107,6 @@ __all__ = [
     "WaitTimeoutError",
     "load_config",
     "load_token",
+    "run_preflight",
+    "warn_deprecated",
 ]
