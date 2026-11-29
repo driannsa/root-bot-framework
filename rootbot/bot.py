@@ -49,8 +49,23 @@ class Health:
     healthy: bool
 
 
+COOLDOWN_SCOPES = ("user", "community", "global")
+
+
 @dataclass
 class Command:
+    """A registered command.
+
+    ``name`` may contain one space (``"admin ban"``) to form a command
+    group: dispatch tries the longest match first, so ``!admin ban x``
+    reaches this command while ``!admin stats`` still falls back to a
+    plain ``admin`` command if one is registered.
+
+    ``cooldown_scope`` decides what a cooldown is keyed on: ``"user"``
+    (the default, per author), ``"community"`` (shared across a
+    community) or ``"global"`` (one cooldown for the whole bot).
+    """
+
     name: str
     handler: HandlerFn
     brief: str = ""
@@ -58,6 +73,7 @@ class Command:
     cooldown: float = 0.0
     aliases: tuple[str, ...] = ()
     owner_only: bool = False
+    cooldown_scope: str = "user"
 
 
 class Context:
@@ -70,6 +86,9 @@ class Context:
         self.author_id = message.user_id or ""
         self.container_id = message.container_id or ""
         self.community_id = message.community_id or ""
+        # The command handler's return value, set by dispatch once the
+        # pipeline finishes (None until then, and for refused commands).
+        self.result: Any = None
 
     @property
     def channel(self) -> Channel | None:
@@ -101,6 +120,77 @@ class Context:
 
     def arg_duration(self, index: int) -> float:
         return parse_duration(self._arg(index))
+
+    def rest_from(self, index: int) -> str:
+        """The rest of the line from argument ``index`` on, as one string."""
+        self._arg(index)
+        return " ".join(self.arg_list[index:])
+
+    def arg_user(self, index: int) -> User:
+        """Resolve an argument to a user via the entity cache.
+
+        Accepts a raw user id or an exact display name (case
+        insensitive) matched against cached users and members. Raises
+        ConversionError when nothing, or more than one user, matches.
+        """
+        token = self._arg(index)
+        by_id = self.bot.cache.get_user(token)
+        if by_id is not None:
+            return by_id
+        member = self.bot.cache.get_member(self.community_id, token)
+        if member is not None:
+            return User(id=member.user_id, name=member.name)
+        found: dict[str, User] = {}
+        for user in self.bot.cache.find_users_by_name(token):
+            found[user.id] = user
+        for known in self.bot.cache.find_members_by_name(token):
+            found.setdefault(known.user_id, User(id=known.user_id, name=known.name))
+        if len(found) == 1:
+            return next(iter(found.values()))
+        if not found:
+            raise ConversionError(
+                f"could not find user {token!r}", value=token, kind="user"
+            )
+        raise ConversionError(
+            f"{token!r} matches more than one user", value=token, kind="user"
+        )
+
+    def arg_channel(self, index: int) -> Channel:
+        """Resolve an argument to a channel via the cache and discovery.
+
+        Accepts a raw channel id or a name (``#general`` or ``general``,
+        case insensitive). Name matches prefer the message's own
+        community. Raises ConversionError when nothing, or more than
+        one channel in scope, matches.
+        """
+        token = self._arg(index)
+        by_id = self.bot.get_channel(token)
+        if by_id is not None:
+            return by_id
+        name = token[1:] if token.startswith("#") else token
+        found: dict[str, Channel] = {}
+        for channel in self.bot.cache.find_channels_by_name(name):
+            if not self.community_id or channel.community_id == self.community_id:
+                found[channel.id] = channel
+        info = self.bot.communities.get(self.community_id) or {}
+        for raw in info.get("channels", []):
+            channel = Channel.from_dict(raw) if isinstance(raw, dict) else raw
+            if (
+                isinstance(channel, Channel)
+                and (channel.name or "").casefold() == name.casefold()
+            ):
+                found.setdefault(channel.id, channel)
+        if len(found) == 1:
+            return next(iter(found.values()))
+        if not found:
+            raise ConversionError(
+                f"could not find channel {token!r}", value=token, kind="channel"
+            )
+        raise ConversionError(
+            f"{token!r} matches more than one channel",
+            value=token,
+            kind="channel",
+        )
 
 
 class Bot:
@@ -176,6 +266,7 @@ class Bot:
         cooldown: float = 0.0,
         aliases: tuple[str, ...] = (),
         owner_only: bool = False,
+        cooldown_scope: str = "user",
     ) -> Callable[[HandlerFn], HandlerFn]: ...
 
     def command(
@@ -187,16 +278,24 @@ class Bot:
         cooldown: float = 0.0,
         aliases: tuple[str, ...] = (),
         owner_only: bool = False,
+        cooldown_scope: str = "user",
     ) -> Any:
         if callable(name):
             fn = name
-            self._register_command(fn.__name__, fn, "", "", 0.0, (), False)
+            self._register_command(fn.__name__, fn, "", "", 0.0, (), False, "user")
             return fn
 
         def decorator(fn: HandlerFn) -> HandlerFn:
             cmd_name = name or fn.__name__
             self._register_command(
-                cmd_name, fn, brief, usage, cooldown, tuple(aliases), owner_only
+                cmd_name,
+                fn,
+                brief,
+                usage,
+                cooldown,
+                tuple(aliases),
+                owner_only,
+                cooldown_scope,
             )
             return fn
 
@@ -211,7 +310,13 @@ class Bot:
         cooldown: float,
         aliases: tuple[str, ...],
         owner_only: bool,
+        cooldown_scope: str = "user",
     ) -> None:
+        if cooldown_scope not in COOLDOWN_SCOPES:
+            raise ValueError(
+                f"cooldown_scope must be one of {COOLDOWN_SCOPES}, "
+                f"got {cooldown_scope!r}"
+            )
         cmd = Command(
             name=name,
             handler=fn,
@@ -220,6 +325,7 @@ class Bot:
             cooldown=cooldown,
             aliases=aliases,
             owner_only=owner_only,
+            cooldown_scope=cooldown_scope,
         )
         self.commands[name] = cmd
         for alias in aliases:
@@ -380,10 +486,16 @@ class Bot:
         )
         return Health(running=self.running, last_poll_age=age, healthy=healthy)
 
-    def _cooldown_blocked(self, cmd: Command, user_id: str) -> float:
+    def _cooldown_blocked(self, cmd: Command, ctx: Context) -> float:
         if cmd.cooldown <= 0:
             return 0.0
-        key = (cmd.name, user_id)
+        if cmd.cooldown_scope == "community":
+            scope_id = ctx.community_id or ctx.container_id
+        elif cmd.cooldown_scope == "global":
+            scope_id = ""
+        else:
+            scope_id = ctx.author_id
+        key = (cmd.name, scope_id)
         last = self._cooldowns.get(key)
         now = self._now()
         if last is not None and now - last < cmd.cooldown:
@@ -423,10 +535,24 @@ class Bot:
         prefix = self.config.prefix
         if not content.startswith(prefix):
             return False
-        parts = content[len(prefix) :].split(None, 1)
-        name = parts[0].lower() if parts and parts[0] else ""
-        args = parts[1] if len(parts) > 1 else ""
-        cmd = self.commands.get(name)
+        rest = content[len(prefix) :]
+        # Command groups: a two-word name ("admin ban") wins over the
+        # one-word fallback ("admin") when both are registered.
+        name = ""
+        args = ""
+        cmd = None
+        words = rest.split(None, 2)
+        if len(words) >= 2:
+            group_name = f"{words[0].lower()} {words[1].lower()}"
+            group_cmd = self.commands.get(group_name)
+            if group_cmd is not None:
+                name, cmd = group_name, group_cmd
+                args = words[2] if len(words) > 2 else ""
+        if cmd is None:
+            parts = rest.split(None, 1)
+            name = parts[0].lower() if parts and parts[0] else ""
+            args = parts[1] if len(parts) > 1 else ""
+            cmd = self.commands.get(name)
         shown = message.user_name or message.user_id
         log.info(f"serve: command {prefix}{name} from {shown}")
         ctx = Context(self, message, name, args)
@@ -445,7 +571,7 @@ class Bot:
                 f"for {message.user_id}"
             )
             return False
-        remaining = self._cooldown_blocked(cmd, ctx.author_id)
+        remaining = self._cooldown_blocked(cmd, ctx)
         if remaining > 0:
             log.info(
                 f"serve: command {prefix}{name} on cooldown for "
@@ -456,7 +582,7 @@ class Bot:
                 await self.say(ctx.container_id, text)
             return False
         try:
-            await self._run_pipeline(ctx, cmd)
+            ctx.result = await self._run_pipeline(ctx, cmd)
         except ConversionError as e:
             log.info(f"serve: bad argument: {prefix}{name}: {e}")
             await self.say(ctx.container_id, f"Invalid argument: {e}")

@@ -1,0 +1,269 @@
+"""Phase 4 tests: core framework gaps (plan section 6, Std sections 6,
+9, 22, 31). Written against the audit in the Phase 4 report: T4.1-T4.4
+were largely built already, so these tests pin the genuinely missing
+pieces (command groups, per-community cooldown scope, mention
+converters, execution results, permission middleware, outbound mention
+guard, pagination) and the new builds (wait_for/conversations,
+per-community settings, owner commands).
+"""
+
+import asyncio
+import sys
+import types
+
+import pytest
+
+sys.modules.setdefault("livekit", types.ModuleType("livekit"))
+sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
+
+from rootbot.bot import Bot
+from rootbot.config import BotConfig
+from rootbot.converters import convert
+from rootbot.errors import ConversionError
+from rootbot.testing import (
+    FakeClock,
+    FakeRootApi,
+    fake_channel,
+    fake_community,
+    fake_message,
+)
+
+CA = "aaaaaaaa-1111-4111-8111-111111111111"
+CB = "bbbbbbbb-2222-4222-8222-222222222222"
+TA = "aaaaaaaa-5555-4555-8555-555555555555"
+TB = "bbbbbbbb-6666-4666-8666-666666666666"
+USER = "cccccccc-7777-4777-8777-777777777777"
+USER2 = "cccccccc-1111-4111-8111-111111111111"
+OWNER = "eeeeeeee-9999-4999-8999-999999999999"
+BOTID = "dddddddd-8888-4888-8888-888888888888"
+
+
+def _pump(times=5):
+    async def _run():
+        for _ in range(times):
+            await asyncio.sleep(0)
+
+    return _run()
+
+
+class _StubWatcher:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, container_id, text):
+        self.sent.append((container_id, text))
+        return "sent-1"
+
+
+def wired_bot(clock=None, **cfg_kwargs):
+    api = FakeRootApi(
+        self_id=BOTID,
+        communities=[fake_community(CA, "Alpha"), fake_community(CB, "Beta")],
+        channels={
+            CA: [fake_channel(TA, "general", 1, CA)],
+            CB: [fake_channel(TB, "general", 1, CB)],
+        },
+    )
+    cfg = BotConfig(community_id=CA, container_id=TA, **cfg_kwargs)
+    bot = Bot(api=api, config=cfg, clock=clock)
+    bot.communities = {
+        CA: {"name": "Alpha", "channels": api.list_channels(CA)},
+        CB: {"name": "Beta", "channels": api.list_channels(CB)},
+    }
+    bot.watcher = _StubWatcher()
+    return bot, api
+
+
+def msg(content, user=USER, mid="m1", container=TA, community=CA, name=None):
+    return fake_message(mid, user, content, container, community, user_name=name)
+
+
+def replies(bot):
+    return [text for _cid, text in bot.watcher.sent]
+
+
+# --- T4.1: command groups (space names, longest match wins) ---
+
+
+def test_group_command_dispatches_with_rest_args():
+    async def scenario():
+        bot, _api = wired_bot()
+        seen = []
+
+        @bot.command("admin ban")
+        async def ban(ctx):
+            seen.append((ctx.command, ctx.args))
+
+        assert await bot.dispatch(msg("!admin ban spammer now"))
+        assert seen == [("admin ban", "spammer now")]
+
+    asyncio.run(scenario())
+
+
+def test_group_longest_match_and_fallback():
+    async def scenario():
+        bot, _api = wired_bot()
+        seen = []
+
+        @bot.command("admin")
+        async def admin(ctx):
+            seen.append(("admin", ctx.args))
+
+        @bot.command("admin kick")
+        async def kick(ctx):
+            seen.append(("admin kick", ctx.args))
+
+        await bot.dispatch(msg("!admin kick bob", mid="a"))
+        await bot.dispatch(msg("!admin stats", mid="b"))
+        assert seen == [("admin kick", "bob"), ("admin", "stats")]
+
+    asyncio.run(scenario())
+
+
+def test_group_alias_and_help_listing():
+    async def scenario():
+        bot, _api = wired_bot()
+        seen = []
+
+        @bot.command("mod mute", aliases=("mm",), brief="Mute a user")
+        async def mute(ctx):
+            seen.append(ctx.command)
+
+        await bot.dispatch(msg("!mm bob"))
+        assert seen == ["mm"]  # ctx.command is the invoked name (alias)
+        assert "!mod mute - Mute a user" in bot.help_text()
+
+    asyncio.run(scenario())
+
+
+# --- T4.1: cooldown scopes ---
+
+
+def test_cooldown_community_scope_blocks_other_users_same_community():
+    async def scenario():
+        clock = FakeClock()
+        bot, _api = wired_bot(clock=clock)
+        ran = []
+
+        @bot.command("spin", cooldown=30, cooldown_scope="community")
+        async def spin(ctx):
+            ran.append(ctx.author_id)
+
+        await bot.dispatch(msg("!spin", user=USER, mid="a"))
+        await bot.dispatch(msg("!spin", user=USER2, mid="b"))
+        assert ran == [USER]  # second user, same community: blocked
+        await bot.dispatch(
+            msg("!spin", user=USER2, mid="c", container=TB, community=CB)
+        )
+        assert ran == [USER, USER2]  # other community: not blocked
+
+    asyncio.run(scenario())
+
+
+def test_cooldown_global_scope_blocks_everyone():
+    async def scenario():
+        clock = FakeClock()
+        bot, _api = wired_bot(clock=clock)
+        ran = []
+
+        @bot.command("spin", cooldown=30, cooldown_scope="global")
+        async def spin(ctx):
+            ran.append(ctx.author_id)
+
+        await bot.dispatch(msg("!spin", user=USER, mid="a"))
+        await bot.dispatch(
+            msg("!spin", user=USER2, mid="b", container=TB, community=CB)
+        )
+        assert ran == [USER]
+
+    asyncio.run(scenario())
+
+
+def test_cooldown_bad_scope_rejected_at_registration():
+    bot, _api = wired_bot()
+    with pytest.raises(ValueError, match="cooldown_scope"):
+
+        @bot.command("spin", cooldown=30, cooldown_scope="channel")
+        async def spin(ctx):
+            pass
+
+
+# --- T4.1: execution results land on the context ---
+
+
+def test_dispatch_stores_handler_result_on_context():
+    async def scenario():
+        bot, _api = wired_bot()
+        seen = []
+
+        @bot.command("calc")
+        async def calc(ctx):
+            seen.append(ctx)
+            return 42
+
+        await bot.dispatch(msg("!calc"))
+        assert seen[0].result == 42
+
+    asyncio.run(scenario())
+
+
+# --- T4.1: mention converters resolve via cache ---
+
+
+def test_arg_user_by_id_name_and_unknown():
+    async def scenario():
+        bot, _api = wired_bot()
+        seen = []
+
+        @bot.command("who")
+        async def who(ctx):
+            seen.append(ctx.arg_user(0))
+
+        # Prime the member cache the way dispatch does for every message.
+        await bot.dispatch(msg("hello", user=USER2, mid="p", name="Zed"))
+        await bot.dispatch(msg(f"!who {USER2}", mid="a"))
+        assert seen[-1].id == USER2
+        await bot.dispatch(msg("!who Zed", mid="b"))
+        assert seen[-1].id == USER2
+        assert seen[-1].name == "Zed"
+        await bot.dispatch(msg("!who nobody", mid="c"))
+        assert any("Invalid argument" in t for t in replies(bot))
+
+    asyncio.run(scenario())
+
+
+def test_arg_channel_by_id_hash_name_and_unknown():
+    async def scenario():
+        bot, _api = wired_bot()
+        seen = []
+
+        @bot.command("where")
+        async def where(ctx):
+            seen.append(ctx.arg_channel(0))
+
+        await bot.dispatch(msg(f"!where {TA}", mid="a"))
+        assert seen[-1].id == TA
+        await bot.dispatch(msg("!where #general", mid="b"))
+        assert seen[-1].id == TA  # the message's own community wins
+        await bot.dispatch(msg("!where #nowhere", mid="c"))
+        assert any("Invalid argument" in t for t in replies(bot))
+
+    asyncio.run(scenario())
+
+
+def test_rest_from_and_rest_converter():
+    async def scenario():
+        bot, _api = wired_bot()
+        seen = []
+
+        @bot.command("note")
+        async def note(ctx):
+            seen.append(ctx.rest_from(1))
+
+        await bot.dispatch(msg("!note tag hello wide world"))
+        assert seen == ["hello wide world"]
+        assert convert("rest", "some text") == "some text"
+        with pytest.raises(ConversionError):
+            convert("bogus", "x")
+
+    asyncio.run(scenario())

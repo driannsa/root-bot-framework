@@ -4,6 +4,7 @@ __all__ = [
     "parse_duration",
     "parse_float",
     "parse_int",
+    "parse_rest",
     "parse_str",
 ]
 
@@ -80,12 +81,22 @@ def parse_str(text: str) -> str:
     return text
 
 
+def parse_rest(text: str) -> str:
+    """Rest-of-line converter: the remaining argument text, unchanged.
+
+    Registered as ``rest`` so a handler spec can say "everything from
+    here on is one argument" instead of re-joining tokens by hand.
+    """
+    return text
+
+
 CONVERTERS = {
     "int": parse_int,
     "float": parse_float,
     "bool": parse_bool,
     "duration": parse_duration,
     "str": parse_str,
+    "rest": parse_rest,
 }
 
 

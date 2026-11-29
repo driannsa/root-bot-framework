@@ -63,3 +63,36 @@ class EntityCache:
     def get_member(self, community_id: str, user_id: str) -> Member | None:
         value = self.get("member", f"{community_id}:{user_id}")
         return value if isinstance(value, Member) else None
+
+    def find_users_by_name(self, name: str) -> list[User]:
+        """Cached users whose name matches (case-insensitive)."""
+        wanted = name.casefold()
+        return [
+            entity
+            for (kind, _id), entity in self._store.items()
+            if kind == "user"
+            and isinstance(entity, User)
+            and (entity.name or "").casefold() == wanted
+        ]
+
+    def find_members_by_name(self, name: str) -> list[Member]:
+        """Cached members whose name matches (case-insensitive)."""
+        wanted = name.casefold()
+        return [
+            entity
+            for (kind, _id), entity in self._store.items()
+            if kind == "member"
+            and isinstance(entity, Member)
+            and (entity.name or "").casefold() == wanted
+        ]
+
+    def find_channels_by_name(self, name: str) -> list[Channel]:
+        """Cached channels whose name matches (case-insensitive)."""
+        wanted = name.casefold()
+        return [
+            entity
+            for (kind, _id), entity in self._store.items()
+            if kind == "channel"
+            and isinstance(entity, Channel)
+            and (entity.name or "").casefold() == wanted
+        ]
