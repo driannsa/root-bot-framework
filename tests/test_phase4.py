@@ -392,13 +392,76 @@ def test_dispatch_updates_cache_and_fetch_channel_falls_back():
         assert bot.cache.get_user(USER2) is None
         await bot.dispatch(msg("hello", user=USER2, mid="a", name="Zed"))
         user = bot.cache.get_user(USER2)
-        assert user is not None and user.name == "Zed"
+        assert user is not None
+        assert user.name == "Zed"
         member = bot.cache.get_member(CA, USER2)
-        assert member is not None and member.name == "Zed"
+        assert member is not None
+        assert member.name == "Zed"
         # Cache miss -> API fallback fills the cache.
         assert bot.cache.get_channel(TB) is None
         channel = await bot.fetch_channel(CB, TB)
-        assert channel is not None and channel.id == TB
+        assert channel is not None
+        assert channel.id == TB
         assert bot.cache.get_channel(TB) is not None
+
+    asyncio.run(scenario())
+
+
+# --- T4.4: outbound mention guard + pagination ---
+
+
+def test_sanitize_mentions_neutralizes_mass_tokens_only():
+    from rootbot.text import sanitize_mentions
+
+    assert sanitize_mentions("hey @everyone look") == "hey @\u200beveryone look"
+    assert sanitize_mentions("@HERE") == "@\u200bHERE"
+    assert sanitize_mentions("@everyoneelse") == "@everyoneelse"
+    assert sanitize_mentions("no mentions") == "no mentions"
+    assert sanitize_mentions("@everyone", allow_mass=True) == "@everyone"
+
+
+def test_paginate_pages_are_bounded_and_numbered():
+    from rootbot.text import paginate
+
+    text = "\n".join(f"line {i}" for i in range(60))
+    pages = paginate(text, limit=100)
+    assert len(pages) > 1
+    assert all(len(page) <= 100 for page in pages)
+    assert pages[0].endswith(f"(1/{len(pages)})")
+    assert pages[-1].endswith(f"({len(pages)}/{len(pages)})")
+    assert paginate("short", limit=100) == ["short"]
+    assert paginate("", limit=100) == []
+    with pytest.raises(ValueError, match="limit"):
+        paginate("x", limit=10)
+
+
+def test_hostile_echo_cannot_mass_mention_by_default():
+    async def scenario():
+        bot, _api = wired_bot()
+
+        @bot.command("echo")
+        async def echo(ctx):
+            await ctx.reply(ctx.args)
+
+        await bot.dispatch(msg("!echo @everyone free stuff"))
+        sent = replies(bot)
+        assert sent
+        assert "@everyone" not in sent[0]
+        assert "@\u200beveryone" in sent[0]
+
+    asyncio.run(scenario())
+
+
+def test_mass_mention_opt_in_via_config_and_per_call():
+    async def scenario():
+        bot, _api = wired_bot(allow_mass_mentions=True)
+        await bot.say(TA, "@everyone planned announcement")
+        assert replies(bot) == ["@everyone planned announcement"]
+
+        bot2, _api2 = wired_bot()
+        await bot2.say(TA, "@everyone one-off", allow_mass_mentions=True)
+        assert replies(bot2) == ["@everyone one-off"]
+        await bot2.say(TA, "@everyone guarded")
+        assert "@everyone" not in replies(bot2)[-1]
 
     asyncio.run(scenario())

@@ -16,7 +16,7 @@ from rootbot.errors import AuthError, ConfigError, ConversionError
 from rootbot.logging import get_logger, register_secret
 from rootbot.middleware import Middleware
 from rootbot.models import Channel, Community, Member, Message, User
-from rootbot.text import split_message
+from rootbot.text import sanitize_mentions, split_message
 
 log = get_logger("rootbot.bot")
 
@@ -392,8 +392,20 @@ class Bot:
             self.api.get_self()
         return self.self_id, self.self_name
 
-    async def say(self, container_id: str, text: str) -> str | None:
+    async def say(
+        self,
+        container_id: str,
+        text: str,
+        *,
+        allow_mass_mentions: bool | None = None,
+    ) -> str | None:
         """Send a message, splitting at the configured length limit.
+
+        Outgoing text passes the mention guard first: mass-mention
+        tokens (``@everyone`` / ``@here``) in echoed user text are
+        neutralized unless explicitly allowed, per call with
+        ``allow_mass_mentions=True`` or globally with
+        ``BotConfig.allow_mass_mentions``.
 
         While the bot is running under :meth:`start`, sends go through
         a bounded queue (``BotConfig.send_queue_size``) drained by one
@@ -406,6 +418,12 @@ class Bot:
         """
         if self.watcher is None:
             return None
+        allow_mass = (
+            self.config.allow_mass_mentions
+            if allow_mass_mentions is None
+            else allow_mass_mentions
+        )
+        text = sanitize_mentions(text, allow_mass=allow_mass)
         result = None
         for chunk in split_message(text, self.config.message_limit):
             if self._send_queue is not None:
