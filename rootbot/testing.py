@@ -10,6 +10,7 @@ tests use.
 """
 
 import asyncio
+from collections.abc import Callable
 from typing import Any
 
 from rootbot.core.models import Channel, Community, Message, Track, VoiceMember
@@ -26,6 +27,7 @@ __all__ = [
     "fake_message",
     "fake_voice_member",
     "load_payload_fixture",
+    "wait_until",
 ]
 
 
@@ -342,6 +344,44 @@ class FakeVoiceBackend:
         )
         self.connections.append(conn)
         return conn
+
+
+async def wait_until(
+    condition: asyncio.Event | Callable[[], bool],
+    *,
+    clock: FakeClock | None = None,
+    budget: int = 200,
+    state: str | Callable[[], str] | None = None,
+) -> None:
+    """Pump the event loop until ``condition`` holds (Std section 31).
+
+    The one test-wait helper: ``condition`` is an event with an
+    ``is_set()`` method (an ``asyncio.Event``, or a
+    ``threading.Event`` for executor-thread gates) or a zero-arg
+    callable returning a bool. Each round yields to
+    the loop a few times so tasks in flight make progress; when
+    ``clock`` (a FakeClock) is given it is advanced a step each
+    round, so code sleeping on the clock progresses too (the
+    pump-until-done pattern the reconnect tests established).
+    After ``budget`` rounds without the condition holding, raises
+    AssertionError, with ``state`` (a string, or a zero-arg
+    callable returning one) in the message, instead of hanging or
+    silently returning a falsy answer a caller might ignore.
+    """
+    is_set = getattr(condition, "is_set", None)
+    check = is_set if callable(is_set) else condition
+    for _ in range(budget):
+        for _ in range(5):
+            await asyncio.sleep(0)
+        if check():
+            return
+        if clock is not None:
+            clock.advance(1.0)
+    detail = state() if callable(state) else state
+    message = f"wait_until: condition not met after {budget} rounds"
+    if detail:
+        message += f"; state: {detail}"
+    raise AssertionError(message)
 
 
 class FakeTrackProvider:
