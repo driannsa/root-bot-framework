@@ -67,6 +67,7 @@ class BotConfig:
     owner_id: str | None = None
     auto_help: bool = True
     allow_mass_mentions: bool = False
+    settings_file: str | None = None
     message_limit: int = 2000
     cooldown_reply: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
@@ -148,6 +149,11 @@ class BotConfig:
                 f"allow_mass_mentions must be a boolean, "
                 f"got {_type_name(self.allow_mass_mentions)}"
             )
+        if self.settings_file is not None and not isinstance(self.settings_file, str):
+            raise ConfigError(
+                f"settings_file must be a string or None, "
+                f"got {_type_name(self.settings_file)}"
+            )
 
 
 def parse_dotenv(path: str | None) -> dict[str, str]:
@@ -216,6 +222,7 @@ def load_config(env_file: str | None = None, json_file: str | None = None) -> Bo
         "owner_id",
         "auto_help",
         "allow_mass_mentions",
+        "settings_file",
         "message_limit",
         "cooldown_reply",
     }

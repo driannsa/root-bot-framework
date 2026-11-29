@@ -575,3 +575,112 @@ def test_ask_timeout_raises_wait_timeout():
             await task
 
     asyncio.run(scenario())
+
+
+# --- T4.6: per-community settings + storage backends ---
+
+
+def test_settings_defaults_are_byte_identical():
+    async def scenario():
+        bot, _api = wired_bot()
+        from rootbot.settings import CommunitySettings
+
+        assert bot.settings_for(CA) == CommunitySettings()
+        assert bot.effective_prefix(CA) == "!"
+        ran = []
+
+        @bot.command("ping")
+        async def ping(ctx):
+            ran.append(True)
+
+        assert await bot.dispatch(msg("!ping"))
+        assert ran == [True]
+
+    asyncio.run(scenario())
+
+
+def test_settings_prefix_override_routes():
+    async def scenario():
+        bot, _api = wired_bot()
+        from rootbot.settings import CommunitySettings
+
+        bot.set_settings(CA, CommunitySettings(prefix="?"))
+        ran = []
+
+        @bot.command("ping")
+        async def ping(ctx):
+            ran.append(ctx.command)
+
+        assert not await bot.dispatch(msg("!ping", mid="a"))  # global no longer routes
+        assert await bot.dispatch(msg("?ping", mid="b"))
+        assert ran == ["ping"]
+        # The other community still uses the global prefix.
+        assert await bot.dispatch(msg("!ping", mid="c", container=TB, community=CB))
+        assert ran == ["ping", "ping"]
+
+    asyncio.run(scenario())
+
+
+def test_settings_disabled_command_refused_with_reply():
+    async def scenario():
+        bot, _api = wired_bot()
+        from rootbot.settings import CommunitySettings
+
+        bot.set_settings(CA, CommunitySettings(disabled_commands=frozenset({"ping"})))
+        ran = []
+
+        @bot.command("ping")
+        async def ping(ctx):
+            ran.append("ping")
+
+        @bot.command("pong")
+        async def pong(ctx):
+            ran.append("pong")
+
+        assert not await bot.dispatch(msg("!ping", mid="a"))
+        assert ran == []
+        assert replies(bot) == ["!ping is disabled in this community."]
+        assert await bot.dispatch(msg("!pong", mid="b"))
+        assert await bot.dispatch(msg("!ping", mid="c", container=TB, community=CB))
+        assert ran == ["pong", "ping"]  # disabled only in CA
+
+    asyncio.run(scenario())
+
+
+def test_json_store_round_trip_and_corrupt_file(tmp_path, caplog):
+    import logging
+
+    from rootbot.settings import CommunitySettings, JsonSettingsStore
+
+    path = tmp_path / "settings.json"
+    store = JsonSettingsStore(str(path))
+    wanted = CommunitySettings(
+        prefix="?",
+        disabled_commands=frozenset({"ping"}),
+        disabled_plugins=frozenset({"music"}),
+    )
+    store.save(CA, wanted)
+    fresh = JsonSettingsStore(str(path))
+    assert fresh.load(CA) == wanted
+    assert fresh.load(CB) == CommunitySettings()  # unknown community: defaults
+    fresh.delete(CA)
+    assert JsonSettingsStore(str(path)).load(CA) == CommunitySettings()
+
+    path.write_text("{ this is not json", encoding="utf-8")
+    with caplog.at_level(logging.WARNING, logger="rootbot.settings"):
+        broken = JsonSettingsStore(str(path))
+        assert broken.load(CA) == CommunitySettings()  # defaults, no crash
+    assert "corrupt" in caplog.text
+
+
+def test_bot_with_settings_file_persists_across_instances(tmp_path):
+    async def scenario():
+        path = str(tmp_path / "settings.json")
+        bot, _api = wired_bot(settings_file=path)
+        from rootbot.settings import CommunitySettings
+
+        bot.set_settings(CA, CommunitySettings(prefix="?"))
+        bot2, _api2 = wired_bot(settings_file=path)
+        assert bot2.effective_prefix(CA) == "?"
+
+    asyncio.run(scenario())

@@ -21,6 +21,12 @@ from rootbot.errors import (
 from rootbot.logging import get_logger, register_secret
 from rootbot.middleware import Middleware
 from rootbot.models import Channel, Community, Member, Message, User
+from rootbot.settings import (
+    CommunitySettings,
+    JsonSettingsStore,
+    MemorySettingsStore,
+    SettingsStore,
+)
 from rootbot.text import sanitize_mentions, split_message
 
 log = get_logger("rootbot.bot")
@@ -269,6 +275,14 @@ class Bot:
         self._clock: Callable[[], float] = self._clock_obj.monotonic
         self._presence: dict[tuple[str, str, str], Any] = {}
         self._presence_primed = False
+        # ADR-006: per-community settings behind a store. Without a
+        # configured file this is the in-memory store, which returns
+        # defaults for everything, so behaviour is unchanged.
+        self.settings_store: SettingsStore = (
+            JsonSettingsStore(self.config.settings_file)
+            if self.config.settings_file
+            else MemorySettingsStore()
+        )
         self.cache = EntityCache()
         self.running = False
         self._stop_requested = False
@@ -469,12 +483,13 @@ class Bot:
             if not future.done():
                 future.cancel()
 
-    def help_text(self) -> str:
+    def help_text(self, community_id: str | None = None) -> str:
         unique = {cmd.name: cmd for cmd in self.commands.values()}
+        prefix = self.effective_prefix(community_id)
         lines = ["Available commands:"]
         for name in sorted(unique):
             cmd = unique[name]
-            head = f"{self.config.prefix}{name}"
+            head = f"{prefix}{name}"
             if cmd.usage:
                 head += f" {cmd.usage}"
             lines.append(f"{head} - {cmd.brief}" if cmd.brief else head)
@@ -485,7 +500,7 @@ class Bot:
             return
 
         async def _help(ctx: Context) -> None:
-            await ctx.reply(self.help_text())
+            await ctx.reply(self.help_text(ctx.community_id))
 
         self._register_command("help", _help, "Show this help", "", 0.0, (), False)
 
@@ -593,6 +608,20 @@ class Bot:
                 return channel
         return None
 
+    def settings_for(self, community_id: str | None) -> CommunitySettings:
+        """The community's settings; all-default when nothing is stored."""
+        if not community_id:
+            return CommunitySettings()
+        return self.settings_store.load(community_id)
+
+    def set_settings(self, community_id: str, settings: CommunitySettings) -> None:
+        """Replace a community's settings, persisted through the store."""
+        self.settings_store.save(community_id, settings)
+
+    def effective_prefix(self, community_id: str | None) -> str:
+        """The prefix that routes commands in a community right now."""
+        return self.settings_for(community_id).prefix or self.config.prefix
+
     def _now(self) -> float:
         return float(self._clock_obj.monotonic())
 
@@ -652,7 +681,8 @@ class Bot:
             )
         await self.emit("on_message", message)
         content = (message.content or "").strip()
-        prefix = self.config.prefix
+        settings = self.settings_for(message.community_id)
+        prefix = settings.prefix or self.config.prefix
         if not content.startswith(prefix):
             return False
         rest = content[len(prefix) :]
@@ -689,6 +719,16 @@ class Bot:
             log.info(
                 f"serve: owner-only command {prefix}{name} refused "
                 f"for {message.user_id}"
+            )
+            return False
+        if cmd.name in settings.disabled_commands:
+            log.info(
+                f"serve: command {prefix}{name} is disabled in "
+                f"community {message.community_id}"
+            )
+            await self.say(
+                ctx.container_id,
+                f"{prefix}{cmd.name} is disabled in this community.",
             )
             return False
         remaining = self._cooldown_blocked(cmd, ctx)
