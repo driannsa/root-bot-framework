@@ -1,11 +1,13 @@
 import asyncio
 from typing import Any
 
-from rootbot.models import Channel, Community, Message, VoiceMember
+from rootbot.models import Channel, Community, Message, Track, VoiceMember
 
 __all__ = [
     "FakeClock",
+    "FakePlayer",
     "FakeRootApi",
+    "FakeTrackProvider",
     "fake_channel",
     "fake_community",
     "fake_message",
@@ -180,6 +182,98 @@ class FakeRootApi:
         self, community_id: str, container_id: str
     ) -> tuple[int | None, str, str]:
         return 2, "wss://fake.invalid", "fake-jwt"
+
+
+class FakePlayer:
+    """In-memory ``VoicePlayer`` for bot-logic tests (ADR-005).
+
+    Records what it was asked to play instead of touching LiveKit.
+    The stream methods pass their input through as the "process",
+    so assertions can see exactly what the code under test produced;
+    ``play_process`` appends it to :attr:`played`. Set
+    :attr:`fail_connect` to script a join failure. Processes handed
+    to the fake that know how to ``stop()`` (owned processes) are
+    stopped by ``stop_current``/``disconnect``, like the real thing.
+    """
+
+    def __init__(self, fail_connect: bool = False):
+        self.connected = False
+        self.gain = 1.0
+        self.paused = False
+        self.last_elapsed = 0.0
+        self.played: list[Any] = []
+        self.proc: Any = None
+        self.feed: Any = None
+        self.fail_connect = fail_connect
+
+    async def connect(self) -> None:
+        if self.fail_connect:
+            raise RuntimeError("fake voice join failure")
+        self.connected = True
+
+    async def disconnect(self) -> None:
+        self.stop_current()
+        self.connected = False
+
+    async def play_process(self, proc: Any) -> None:
+        self.proc = proc
+        self.played.append(proc)
+
+    def stream_feed(self, feed_proc: Any, seek: float = 0) -> Any:
+        self.feed = feed_proc
+        return feed_proc
+
+    def stream_ytdlp(self, url: str, seek: float = 0) -> Any:
+        return url
+
+    def stop_current(self) -> None:
+        for owned in (self.proc, self.feed):
+            stop = getattr(owned, "stop", None)
+            if callable(stop):
+                stop()
+        self.proc = None
+        self.feed = None
+
+    def set_paused(self, value: bool) -> None:
+        self.paused = value
+
+    def played_seconds(self) -> float:
+        return self.last_elapsed
+
+
+class FakeTrackProvider:
+    """In-memory ``TrackProvider`` for bot-logic tests (ADR-005).
+
+    ``tracks`` maps a query string to the tracks it resolves to;
+    unknown queries resolve to nothing. Set :attr:`fail_with` to an
+    exception instance to script a provider failure (for example a
+    ``NetworkError`` for a dead sidecar). Every query is recorded
+    in :attr:`queries`.
+    """
+
+    def __init__(self, tracks: dict[str, list[Track]] | None = None):
+        self._tracks = dict(tracks or {})
+        self.fail_with: Exception | None = None
+        self.queries: list[str] = []
+
+    def _check(self, query: str) -> None:
+        self.queries.append(query)
+        if self.fail_with is not None:
+            raise self.fail_with
+
+    def resolve(self, query: str) -> tuple[str | None, list[Track]]:
+        self._check(query)
+        found = self._tracks.get(query, [])
+        return ("track", list(found)) if found else (None, [])
+
+    def search(self, query: str, limit: int = 5) -> list[Track]:
+        self._check(query)
+        return list(self._tracks.get(query, []))[:limit]
+
+    def load(self, query: str) -> Track | None:
+        self._check(query)
+        found = self._tracks.get(query, [])
+        return found[0] if found else None
 
 
 def fake_community(community_id: str, name: str = "Community") -> Community:

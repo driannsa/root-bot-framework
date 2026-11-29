@@ -404,3 +404,78 @@ def test_lavalink_open_stream_is_owned():
     finally:
         owned.stop()
     assert owned not in live_processes()
+
+
+# --- T5.1: framework fakes --------------------------------------------
+
+
+def test_fake_player_is_a_voice_player():
+    from rootbot.testing import FakePlayer
+
+    fake = FakePlayer()
+    assert isinstance(fake, VoiceSession)
+    assert isinstance(fake, VoicePlayer)
+
+
+def test_fake_player_records_playback():
+    from rootbot.testing import FakePlayer
+
+    async def scenario():
+        fake = FakePlayer()
+        await fake.connect()
+        assert fake.connected is True
+        proc = spawn_process(SLEEP_CHILD, name="owned")
+        try:
+            assert fake.stream_feed(proc) is proc
+            await fake.play_process(proc)
+            assert fake.played == [proc]
+            fake.set_paused(True)
+            assert fake.paused is True
+            fake.last_elapsed = 12.5
+            assert fake.played_seconds() == 12.5
+        finally:
+            await fake.disconnect()
+        assert fake.connected is False
+        # disconnect stopped the owned process, like the real player
+        assert proc.returncode is not None
+        assert proc not in live_processes()
+
+    asyncio.run(scenario())
+
+
+def test_fake_player_fail_connect():
+    from rootbot.testing import FakePlayer
+
+    async def scenario():
+        fake = FakePlayer(fail_connect=True)
+        with pytest.raises(RuntimeError, match="join failure"):
+            await fake.connect()
+        assert fake.connected is False
+
+    asyncio.run(scenario())
+
+
+def test_fake_track_provider_behaviour():
+    from rootbot.models import Track
+    from rootbot.testing import FakeTrackProvider
+
+    song = Track(title="Song", url="https://example.com/song", duration=1000)
+    provider = FakeTrackProvider({"query": [song]})
+    assert isinstance(provider, TrackProvider)
+    kind, tracks = provider.resolve("query")
+    assert kind == "track"
+    assert tracks == [song]
+    assert provider.search("query") == [song]
+    assert provider.load("query") is song
+    assert provider.resolve("unknown") == (None, [])
+    assert provider.load("unknown") is None
+    assert provider.queries == ["query", "query", "query", "unknown", "unknown"]
+
+
+def test_fake_track_provider_failure():
+    from rootbot.testing import FakeTrackProvider
+
+    provider = FakeTrackProvider()
+    provider.fail_with = NetworkError("sidecar down")
+    with pytest.raises(NetworkError):
+        provider.resolve("query")
