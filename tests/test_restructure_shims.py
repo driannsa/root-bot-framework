@@ -13,13 +13,18 @@ their old paths.
 
 import importlib
 import importlib.util
+import subprocess
 import sys
+import textwrap
 import types
+from pathlib import Path
 
 import pytest
 
 sys.modules.setdefault("livekit", types.ModuleType("livekit"))
 sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 SHIMMED = [
     ("rootbot.bot", "rootbot.core.bot"),
@@ -82,3 +87,45 @@ def test_public_classes_keep_historical_module(module_path, name, historical):
 )
 def test_unshimmed_old_paths_are_gone(old_path):
     assert importlib.util.find_spec(old_path) is None
+
+
+def test_voice_package_import_does_not_require_livekit():
+    # In the flat layout, rootbot.urlfetch and rootbot.voiceio
+    # imported without the voice extra's livekit dependency; the
+    # package re-exports are lazy so that property survives, even
+    # though the player submodule itself needs livekit. The blocker
+    # keeps the test honest in environments where livekit is
+    # installed.
+    code = textwrap.dedent(
+        """
+        import importlib.abc
+        import sys
+
+
+        class _Blocker(importlib.abc.MetaPathFinder):
+            def find_spec(self, fullname, path=None, target=None):
+                if fullname == "livekit" or fullname.startswith("livekit."):
+                    raise ImportError("livekit blocked by the test")
+                return None
+
+
+        sys.meta_path.insert(0, _Blocker())
+        import rootbot
+        import rootbot.plugins
+        import rootbot.voice
+        import rootbot.voice.fetch
+        import rootbot.voice.session
+
+        print("ok")
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        cwd=REPO_ROOT,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "ok" in result.stdout
