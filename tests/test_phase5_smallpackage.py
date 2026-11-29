@@ -696,7 +696,7 @@ def test_skip_twice_with_slow_announce_advances_once():
                 raise AssertionError(
                     "Song B's announce never reached the say gate: "
                     f"{_skip_state(bot, player)}"
-                )
+                ) from None
             # The announce is still in flight: the advance already
             # happened (B is current) but B cannot have started.
             assert bot.current is items[1], (
