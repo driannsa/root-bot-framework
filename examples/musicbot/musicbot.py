@@ -37,12 +37,18 @@ def open_stream(player, url, seek=0):
 def _serialized(fn):
     """Run a ServeBot command under the bot's queue lock.
 
-    Rapid commands take effect in the order they were issued: a
-    !stop issued while a !play is still resolving is not overtaken
-    by that play's enqueue, and two queue mutations never
-    interleave at an await. The playback loop takes the same lock
-    around its track-start section, so a track cannot start
-    between a stop's queue clear and its interrupt either.
+    Queue mutations take effect in the order the commands were
+    issued, and two mutations never interleave at an await. The
+    playback loop takes the same lock around its track-start
+    section, so a track cannot start between a stop's queue clear
+    and its interrupt either.
+
+    !play and the search pick do NOT use this decorator: resolving
+    a track is slow I/O and holding the lock across it serialized
+    every later command behind the resolve (a !stop waited for a
+    slow search). They resolve outside the lock instead and land
+    the enqueue through ServeBot._finish_play, guarded by the
+    queue generation that !stop and !clear bump.
     """
 
     @functools.wraps(fn)
@@ -59,6 +65,9 @@ HELP_TEXT = (
     "!remove <n>, !clear, !ping, !help"
 )
 PROVIDER_DOWN_REPLY = "Could not reach the music service. Try again in a bit."
+PLAY_CANCELLED_REPLY = (
+    "Play cancelled: the queue was stopped or cleared while that was loading."
+)
 VOICE_DROP_REPLY = (
     "Lost the voice connection and could not reconnect. "
     "The queue is kept; use !play to restart playback."
@@ -196,6 +205,7 @@ class ServeBot(Bot):
         self._reconnect_task = None
         self._queue_lock = None
         self._queue_lock_loop = None
+        self._queue_generation = 0
         self._register_framework()
 
     def _register_framework(self):
@@ -694,6 +704,36 @@ class ServeBot(Bot):
             self._queue_lock_loop = loop
         return self._queue_lock
 
+    async def _finish_play(self, msg, generation, apply, *, needs_voice=True):
+        """Land a resolved play, unless a stop/clear superseded it.
+
+        ``generation`` is the queue generation the play started
+        under, captured before resolving; ``apply`` performs the
+        queue mutation (enqueue, playlist append, pick offer).
+        Resolution happened outside the queue lock — it is slow
+        I/O and must not serialize later commands behind it — so
+        the generation is checked twice: once before joining voice
+        (a superseded play does not join), and again under the
+        queue lock around ``apply`` itself, which makes the check
+        and the mutation atomic against the stop/clear that bumps
+        the generation under the same lock. A superseded play is
+        discarded with a reply: never enqueued, never started.
+        """
+        cid = msg["container_id"]
+        if generation != self._queue_generation:
+            await self.say(cid, PLAY_CANCELLED_REPLY)
+            return
+        if needs_voice and not await self.prepare_voice(msg):
+            return
+        async with self._queue_lock_for_loop():
+            if generation != self._queue_generation:
+                stale = True
+            else:
+                stale = False
+                await apply()
+        if stale:
+            await self.say(cid, PLAY_CANCELLED_REPLY)
+
     async def playback_loop(self):
         try:
             while True:
@@ -807,13 +847,18 @@ class ServeBot(Bot):
             )
         self.kick_playback()
 
-    @_serialized
     async def cmd_play(self, msg, arg):
         cid = msg["container_id"]
         if not arg:
             await self.say(cid, "Usage: !play <youtube url or search terms>")
             return
         arg = clean_query(arg)
+        # The queue generation this play starts under. Resolution
+        # below runs outside the queue lock (slow I/O); if a !stop
+        # or !clear lands while it runs, the generation moves and
+        # _finish_play discards the result instead of resurrecting
+        # playback the user just killed.
+        generation = self._queue_generation
         if youtube_id(arg) or arg.startswith("http"):
             try:
                 kind, tracks = await run_blocking(lavalink_resolve, arg)
@@ -824,15 +869,23 @@ class ServeBot(Bot):
             if not tracks:
                 await self.say(cid, "Could not find that track.")
                 return
-            if not await self.prepare_voice(msg):
-                return
             if kind == "playlist":
-                for track in tracks:
-                    self.queue.append(self.make_item(track, msg))
-                await self.say(cid, f"Queued playlist: {len(tracks)} tracks")
-                self.kick_playback()
+                items = [self.make_item(track, msg) for track in tracks]
+
+                async def apply_playlist():
+                    for item in items:
+                        self.queue.append(item)
+                    await self.say(cid, f"Queued playlist: {len(tracks)} tracks")
+                    self.kick_playback()
+
+                await self._finish_play(msg, generation, apply_playlist)
             else:
-                await self.enqueue(msg, tracks[0])
+                track = tracks[0]
+
+                async def apply_track():
+                    await self.enqueue(msg, track)
+
+                await self._finish_play(msg, generation, apply_track)
             return
         try:
             results = await run_blocking(lavalink_search, arg, 5)
@@ -844,14 +897,13 @@ class ServeBot(Bot):
             await self.say(cid, "Could not find that track.")
             return
         if len(results) == 1:
-            if not await self.prepare_voice(msg):
-                return
-            await self.enqueue(msg, results[0])
+            track = results[0]
+
+            async def apply_single():
+                await self.enqueue(msg, track)
+
+            await self._finish_play(msg, generation, apply_single)
             return
-        self.picks[(msg["user_id"], cid)] = {
-            "tracks": results,
-            "expires": time.time() + PICK_TIMEOUT_SECONDS,
-        }
         lines = [box_top("PICK A TRACK")]
         for i, track in enumerate(results, 1):
             dur = track["duration"] / 1000 if track.get("duration") else None
@@ -859,9 +911,20 @@ class ServeBot(Bot):
         lines.append(box_sep())
         lines.append(box_row(f"Reply 1-{len(results)} to pick"))
         lines.append(box_sep())
-        await self.say(cid, fenced_box(lines))
+        card = fenced_box(lines)
 
-    @_serialized
+        async def apply_pick():
+            # The pick carries the search's generation: answering
+            # it after a stop/clear discards instead of playing.
+            self.picks[(msg["user_id"], cid)] = {
+                "tracks": results,
+                "expires": time.time() + PICK_TIMEOUT_SECONDS,
+                "generation": generation,
+            }
+            await self.say(cid, card)
+
+        await self._finish_play(msg, generation, apply_pick, needs_voice=False)
+
     async def handle_pick(self, msg, text):
         key = (msg["user_id"], msg["container_id"])
         pick = self.picks.get(key)
@@ -875,9 +938,17 @@ class ServeBot(Bot):
             return
         track = pick["tracks"][n - 1]
         del self.picks[key]
-        if not await self.prepare_voice(msg):
-            return
-        await self.enqueue(msg, track)
+        # The tracks were resolved by the search that offered the
+        # pick, so there is nothing to resolve here; the pick is
+        # still a deferred enqueue from before any stop/clear that
+        # landed since, so it lands through the same generation
+        # guard as a fresh play.
+        generation = pick.get("generation", self._queue_generation)
+
+        async def apply_pick():
+            await self.enqueue(msg, track)
+
+        await self._finish_play(msg, generation, apply_pick)
 
     async def cmd_pause(self, msg):
         if not self.current or not self.player:
@@ -908,6 +979,11 @@ class ServeBot(Bot):
 
     @_serialized
     async def cmd_stop(self, msg):
+        # Bump the queue generation first (under the lock, so the
+        # bump is atomic against a landing play's check): any play
+        # still resolving discards its result instead of
+        # enqueueing behind this stop.
+        self._queue_generation += 1
         self.queue.clear()
         if self.player:
             self.interrupted = True
@@ -1009,6 +1085,9 @@ class ServeBot(Bot):
 
     @_serialized
     async def cmd_clear(self, msg):
+        # Same generation bump as !stop: a play resolving across
+        # this clear discards rather than refilling the queue.
+        self._queue_generation += 1
         count = len(self.queue)
         self.queue.clear()
         if count:
