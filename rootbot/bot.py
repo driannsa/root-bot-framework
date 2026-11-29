@@ -1,8 +1,10 @@
 import asyncio
 import contextlib
+import importlib
+import inspect
 import signal
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, replace
 from typing import Any, cast, overload
 
@@ -16,6 +18,9 @@ from rootbot.errors import (
     AuthError,
     ConfigError,
     ConversionError,
+    PluginDependencyError,
+    PluginError,
+    PluginNotLoadedError,
     RootBotError,
     TooManyWaitersError,
     WaitTimeoutError,
@@ -23,6 +28,13 @@ from rootbot.errors import (
 from rootbot.logging import get_logger, register_secret
 from rootbot.middleware import Middleware
 from rootbot.models import Channel, Community, Member, Message, User
+from rootbot.plugins import (
+    Plugin,
+    PluginInfo,
+    _PluginRecord,
+    check_framework_range,
+    plugin_from_module,
+)
 from rootbot.settings import (
     CommunitySettings,
     JsonSettingsStore,
@@ -70,6 +82,9 @@ class _Waiter:
     check: Callable[..., bool] | None
     future: asyncio.Future[Any]
     user: str | None = None
+    # The plugin whose setup or handler created this wait, if any
+    # (Std §4): unloading that plugin cancels its pending waits.
+    owner: str | None = None
 
 
 @dataclass(frozen=True)
@@ -367,6 +382,18 @@ class Bot:
         self._dispatch_waiting = 0
         self._send_queue: asyncio.Queue[tuple[str, str]] | None = None
         self._send_dropped = 0
+        # Plugin system (Std §4): one record per loaded or failed
+        # plugin; a scope stack naming the plugin whose setup is
+        # currently running, so registrations made during setup are
+        # attributed to it; owner maps from a registration to the
+        # plugin that owns it, for unload and per-community gating.
+        self._plugins: dict[str, _PluginRecord] = {}
+        self._plugin_scope: list[str] = []
+        self._command_plugin: dict[str, str] = {}
+        self._handler_plugin: dict[int, str] = {}
+        self._plugin_lock: asyncio.Lock | None = None
+        self._plugin_lock_loop: asyncio.AbstractEventLoop | None = None
+        self._dispatch_plugin: str | None = None
 
     @property
     def clock(self) -> Clock:
@@ -461,6 +488,22 @@ class Bot:
                 f"cooldown_scope must be one of {COOLDOWN_SCOPES}, "
                 f"got {cooldown_scope!r}"
             )
+        owner = self._plugin_scope_name()
+        if owner is not None:
+            # A plugin may not take over a name that is already
+            # registered to the bot or to another plugin: unload
+            # removes by identity, and a silent takeover would make
+            # that removal delete someone else's command.
+            for key in (name, *aliases):
+                existing = self.commands.get(key)
+                if (
+                    existing is not None
+                    and self._command_plugin.get(existing.name) != owner
+                ):
+                    raise PluginError(
+                        f"plugin {owner!r} cannot register command "
+                        f"{key!r}: the name is already taken"
+                    )
         cmd = Command(
             name=name,
             handler=fn,
@@ -477,6 +520,11 @@ class Bot:
         self.commands[name] = cmd
         for alias in aliases:
             self.commands[alias] = cmd
+        if owner is not None:
+            record = self._plugins.get(owner)
+            if record is not None:
+                record.commands.append(cmd)
+                self._command_plugin[cmd.name] = owner
 
     def event(
         self,
@@ -490,6 +538,7 @@ class Bot:
         if event_name not in self._events:
             raise ValueError(f"unknown event: {event_name}")
         self._events[event_name].append(fn)
+        self._attribute_event(event_name, fn)
         return fn
 
     def on(self, event_name: str) -> Callable[..., Any]:
@@ -497,22 +546,75 @@ class Bot:
 
     def before_dispatch(self, fn: HookFn) -> HookFn:
         self._before.append(fn)
+        self._attribute_hook(fn, before=True)
         return fn
 
     def after_dispatch(self, fn: HookFn) -> HookFn:
         self._after.append(fn)
+        self._attribute_hook(fn, before=False)
         return fn
 
     def use(self, middleware: Middleware) -> Middleware:
         self._middleware.append(middleware)
+        owner = self._plugin_scope_name()
+        if owner is not None:
+            record = self._plugins.get(owner)
+            if record is not None:
+                record.middleware.append(middleware)
+                self._handler_plugin[id(middleware)] = owner
         return middleware
 
+    def _plugin_scope_name(self) -> str | None:
+        """The plugin whose setup is running, if any (Std §4).
+
+        Registrations made while a plugin's setup executes are
+        attributed to that plugin; registrations made at any other
+        time belong to the bot itself and are never removed by a
+        plugin unload.
+        """
+        return self._plugin_scope[-1] if self._plugin_scope else None
+
+    def _attribute_event(
+        self, event_name: str, fn: Callable[..., Awaitable[Any]]
+    ) -> None:
+        owner = self._plugin_scope_name()
+        if owner is None:
+            return
+        record = self._plugins.get(owner)
+        if record is not None:
+            record.events.append((event_name, fn))
+            self._handler_plugin[id(fn)] = owner
+
+    def _attribute_hook(self, fn: HookFn, *, before: bool) -> None:
+        owner = self._plugin_scope_name()
+        if owner is None:
+            return
+        record = self._plugins.get(owner)
+        if record is not None:
+            (record.before_hooks if before else record.after_hooks).append(fn)
+            self._handler_plugin[id(fn)] = owner
+
     async def emit(self, name: str, *args: Any) -> None:
-        for handler in self._events.get(name, []):
+        # Per-community plugin gating (T6.5): when the event's
+        # payload names a community, handlers owned by a plugin
+        # disabled there do not run. Payload-free events (on_ready,
+        # on_tick, on_shutdown carry the bot) are never gated.
+        community_id = getattr(args[0], "community_id", None) if args else None
+        disabled: frozenset[str] = frozenset()
+        if community_id:
+            disabled = self.settings_for(community_id).disabled_plugins
+        for handler in list(self._events.get(name, [])):
+            owner = self._handler_plugin.get(id(handler))
+            if owner is not None and owner in disabled:
+                continue
+            previous = self._dispatch_plugin
+            self._dispatch_plugin = owner
             try:
                 await handler(*args)
             except Exception as e:
                 log.info(f"serve: event error: {name}: {e!r}")
+            finally:
+                self._dispatch_plugin = previous
         for waiter in list(self._waiters):
             if waiter.event != name or waiter.future.done():
                 continue
@@ -573,7 +675,13 @@ class Bot:
                 f"(limit {self.config.max_pending_asks_per_user})"
             )
         future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
-        waiter = _Waiter(event, check, future, user)
+        waiter = _Waiter(
+            event,
+            check,
+            future,
+            user,
+            owner=self._plugin_scope_name() or self._dispatch_plugin,
+        )
         self._waiters.append(waiter)
         try:
             if timeout is None:
@@ -597,6 +705,360 @@ class Bot:
                 self._waiters.remove(waiter)
             if not future.done():
                 future.cancel()
+
+    # --- Plugin system (Std §4) ------------------------------------
+
+    def _plugin_lock_for_loop(self) -> asyncio.Lock:
+        """Serialize plugin load, unload and reload.
+
+        Registration attribution assumes one setup runs at a time:
+        two setups interleaved at an await could register into each
+        other's scope. The lock is created lazily per event loop,
+        the pattern the music bot's queue lock uses: locks bind to
+        the loop that first waits on them, and tests drive one bot
+        from several asyncio.run() calls.
+        """
+        loop = asyncio.get_running_loop()
+        if self._plugin_lock is None or self._plugin_lock_loop is not loop:
+            self._plugin_lock = asyncio.Lock()
+            self._plugin_lock_loop = loop
+        return self._plugin_lock
+
+    def plugin_info(self, name: str) -> PluginInfo | None:
+        """One plugin's state, or None if the bot never saw it."""
+        record = self._plugins.get(name)
+        return record.info() if record is not None else None
+
+    def plugins_info(self) -> list[PluginInfo]:
+        """Every known plugin (loaded and failed), ordered by name."""
+        return [self._plugins[name].info() for name in sorted(self._plugins)]
+
+    def _prepare_plugin(self, plugin: Plugin, module: str | None) -> _PluginRecord:
+        """Validate a plugin and open its record; no setup runs yet.
+
+        Checks, in order: a usable name, no other loaded plugin of
+        that name, the framework version range (T6.2), and that
+        every declared dependency is already loaded.
+        """
+        from rootbot import __version__
+
+        name = getattr(plugin, "name", None)
+        if not isinstance(name, str) or not name:
+            raise PluginError("a plugin needs a non-empty string name")
+        existing = self._plugins.get(name)
+        if existing is not None and existing.state == "loaded":
+            raise PluginError(f"plugin {name!r} is already loaded")
+        version = getattr(plugin, "version", "")
+        if not isinstance(version, str):
+            version = str(version)
+        spec = getattr(plugin, "requires_framework", "") or ""
+        if not isinstance(spec, str):
+            raise PluginError(f"plugin {name!r} has a non-string requires_framework")
+        check_framework_range(name, spec, __version__)
+        missing: list[str] = []
+        for dep in getattr(plugin, "dependencies", ()) or ():
+            dep_record = self._plugins.get(dep) if isinstance(dep, str) else None
+            if dep_record is None or dep_record.state != "loaded":
+                missing.append(str(dep))
+        if missing:
+            raise PluginDependencyError(
+                f"plugin {name!r} depends on {missing}, which must be loaded first"
+            )
+        record = _PluginRecord(plugin=plugin, name=name, version=version, module=module)
+        self._plugins[name] = record
+        return record
+
+    @staticmethod
+    def _loop_tasks() -> set[asyncio.Task[Any]] | None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return None
+        return asyncio.all_tasks(loop)
+
+    def _collect_plugin_tasks(
+        self,
+        record: _PluginRecord,
+        before: set[asyncio.Task[Any]] | None,
+        *,
+        cancel: bool,
+    ) -> None:
+        """Attribute tasks a plugin's setup spawned to its record.
+
+        On success they are stored, and unload cancels what is
+        still pending. On failure they are cancelled at once: a
+        half-loaded plugin must not leave work running.
+        """
+        after = self._loop_tasks()
+        if before is None or after is None:
+            return
+        current = asyncio.current_task()
+        fresh = {t for t in after - before if t is not current and not t.done()}
+        if cancel:
+            for task in fresh:
+                task.cancel()
+        else:
+            record.tasks = fresh
+
+    def _remove_plugin_registrations(self, record: _PluginRecord) -> None:
+        """Remove exactly what a plugin registered, by identity."""
+        for cmd in record.commands:
+            for key in (cmd.name, *cmd.aliases):
+                if self.commands.get(key) is cmd:
+                    del self.commands[key]
+            if self._command_plugin.get(cmd.name) == record.name:
+                del self._command_plugin[cmd.name]
+            for cooldown_key in [k for k in self._cooldowns if k[0] == cmd.name]:
+                del self._cooldowns[cooldown_key]
+        record.commands.clear()
+        for event_name, fn in record.events:
+            handlers = self._events.get(event_name, [])
+            for index, existing in enumerate(handlers):
+                if existing is fn:
+                    del handlers[index]
+                    break
+            self._handler_plugin.pop(id(fn), None)
+        record.events.clear()
+        groups: list[tuple[list[Any], list[Any]]] = [
+            (self._middleware, record.middleware),
+            (self._before, record.before_hooks),
+            (self._after, record.after_hooks),
+        ]
+        for live, registered in groups:
+            for fn in registered:
+                for index, existing in enumerate(live):
+                    if existing is fn:
+                        del live[index]
+                        break
+                self._handler_plugin.pop(id(fn), None)
+            registered.clear()
+        for waiter in list(self._waiters):
+            if waiter.owner == record.name:
+                self._waiters.remove(waiter)
+                if not waiter.future.done():
+                    waiter.future.cancel()
+
+    async def _activate_plugin(self, record: _PluginRecord) -> None:
+        """Run one plugin's setup inside its attribution scope.
+
+        A setup that raises is contained (T6.3): everything it
+        registered before raising is rolled back, its tasks are
+        cancelled, and the record stays behind marked failed.
+        """
+        before = self._loop_tasks()
+        self._plugin_scope.append(record.name)
+        try:
+            result = record.plugin.setup(self)
+            if inspect.isawaitable(result):
+                await result
+        except Exception as e:
+            self._collect_plugin_tasks(record, before, cancel=True)
+            self._remove_plugin_registrations(record)
+            record.state = "failed"
+            log.info(f"serve: plugin {record.name} failed to load: {e!r}")
+            raise PluginError(f"plugin {record.name!r} failed to load: {e}") from e
+        finally:
+            self._plugin_scope.pop()
+        self._collect_plugin_tasks(record, before, cancel=False)
+        record.state = "loaded"
+        log.info(f"serve: plugin {record.name} {record.version} loaded")
+
+    def _load_plugin_sync(self, plugin: Plugin, module: str | None = None) -> None:
+        """Load a plugin whose setup is synchronous, with no loop.
+
+        For subclasses that must finish loading during ``__init__``
+        (the music bot assembles itself this way): registration is
+        plain bookkeeping, so a synchronous setup can complete
+        before any event loop runs. A setup that returns an
+        awaitable cannot be driven from here and is refused; use
+        :meth:`load_plugin` for those. Failure semantics match the
+        async path: rollback, a failed record, PluginError.
+        """
+        record = self._prepare_plugin(plugin, module)
+        before = self._loop_tasks()
+        self._plugin_scope.append(record.name)
+        try:
+            result = record.plugin.setup(self)
+            if inspect.isawaitable(result):
+                if inspect.iscoroutine(result):
+                    result.close()
+                raise PluginError(
+                    f"plugin {record.name!r} has an asynchronous setup; "
+                    f"load it with await bot.load_plugin(...)"
+                )
+        except Exception as e:
+            self._collect_plugin_tasks(record, before, cancel=True)
+            self._remove_plugin_registrations(record)
+            record.state = "failed"
+            if isinstance(e, PluginError):
+                raise
+            log.info(f"serve: plugin {record.name} failed to load: {e!r}")
+            raise PluginError(f"plugin {record.name!r} failed to load: {e}") from e
+        finally:
+            self._plugin_scope.pop()
+        self._collect_plugin_tasks(record, before, cancel=False)
+        record.state = "loaded"
+        log.info(f"serve: plugin {record.name} {record.version} loaded")
+
+    async def load_plugin(self, plugin: Plugin, *, module: str | None = None) -> None:
+        """Load one plugin now (T6.2).
+
+        ``module`` records the dotted path the plugin came from,
+        which is what makes a later :meth:`reload_plugin` able to
+        re-import it. Raises PluginError (or its PluginDependencyError
+        / PluginVersionError subclasses) when the plugin cannot
+        load; a failed setup leaves the plugin marked failed with
+        nothing registered.
+        """
+        async with self._plugin_lock_for_loop():
+            record = self._prepare_plugin(plugin, module)
+            await self._activate_plugin(record)
+
+    async def _unload_plugin_locked(self, name: str) -> None:
+        record = self._plugins.get(name)
+        if record is None:
+            raise PluginNotLoadedError(f"plugin {name!r} is not loaded")
+        if record.state == "loaded":
+            try:
+                result = record.plugin.teardown(self)
+                if inspect.isawaitable(result):
+                    await result
+            except Exception as e:
+                # Isolation (T6.3): a broken teardown is logged and
+                # the unload still completes; the bot must never be
+                # left with a half-removed plugin.
+                log.info(f"serve: plugin {name} teardown error: {e!r}")
+            self._remove_plugin_registrations(record)
+        for task in record.tasks:
+            if not task.done():
+                task.cancel()
+        record.tasks.clear()
+        del self._plugins[name]
+        log.info(f"serve: plugin {name} unloaded")
+
+    async def unload_plugin(self, name: str) -> None:
+        """Unload a plugin: teardown, then remove everything it
+        registered (commands, event handlers, middleware, hooks),
+        cancel its pending waits and its setup-spawned tasks."""
+        async with self._plugin_lock_for_loop():
+            await self._unload_plugin_locked(name)
+
+    async def reload_plugin(self, name: str) -> None:
+        """Unload a plugin and load it again, at runtime (T6.4).
+
+        A plugin loaded from a module is re-imported first
+        (``importlib.reload``), so code edited on disk is picked
+        up. Modules that other code imported stay cached in
+        ``sys.modules``: reload re-executes the plugin's own module
+        only, and anything that imported names from it earlier
+        keeps the objects it already has. A plugin loaded from an
+        in-repo object re-runs ``setup`` on the same instance.
+
+        A plugin whose setup failed keeps its record, so reload is
+        also the retry path once the cause is fixed. Reloading a
+        name the bot has never seen raises PluginNotLoadedError.
+        """
+        async with self._plugin_lock_for_loop():
+            record = self._plugins.get(name)
+            if record is None:
+                raise PluginNotLoadedError(f"plugin {name!r} is not loaded")
+            module_path = record.module
+            instance = record.plugin
+            await self._unload_plugin_locked(name)
+            if module_path is not None:
+                module_obj = importlib.import_module(module_path)
+                module_obj = importlib.reload(module_obj)
+                instance = plugin_from_module(module_obj, module_path)
+            record = self._prepare_plugin(instance, module_path)
+            await self._activate_plugin(record)
+
+    @staticmethod
+    def _dependency_order(
+        batch: list[tuple[Plugin, str | None]],
+    ) -> tuple[list[tuple[Plugin, str | None]], list[str]]:
+        """Topologically order a batch by declared dependencies.
+
+        Returns the ordered batch and the names that could not be
+        ordered (a dependency cycle, or a plugin depending on one).
+        Dependencies outside the batch do not affect ordering; the
+        per-plugin load check decides whether they are satisfied.
+        """
+        index_by_name: dict[str, int] = {}
+        for index, (plugin, _module) in enumerate(batch):
+            name = getattr(plugin, "name", None)
+            if isinstance(name, str) and name and name not in index_by_name:
+                index_by_name[name] = index
+        deps: list[set[int]] = []
+        for plugin, _module in batch:
+            edges: set[int] = set()
+            for dep in getattr(plugin, "dependencies", ()) or ():
+                if isinstance(dep, str) and dep in index_by_name:
+                    edges.add(index_by_name[dep])
+            deps.append(edges)
+        ordered: list[int] = []
+        placed: set[int] = set()
+        remaining = set(range(len(batch)))
+        while remaining:
+            ready = sorted(i for i in remaining if deps[i] <= placed)
+            if not ready:
+                stuck = sorted(str(getattr(batch[i][0], "name", i)) for i in remaining)
+                return [batch[i] for i in ordered], stuck
+            for i in ready:
+                ordered.append(i)
+                placed.add(i)
+                remaining.discard(i)
+        return [batch[i] for i in ordered], []
+
+    async def load_plugins(self, plugins: Iterable[Plugin]) -> None:
+        """Load several plugins in dependency order (T6.2).
+
+        A dependency cycle in the batch raises
+        PluginDependencyError before anything in the cycle loads.
+        Each plugin is atomic (a failed setup rolls back), but the
+        batch is not: plugins loaded before a failure stay loaded.
+        """
+        batch: list[tuple[Plugin, str | None]] = [(plugin, None) for plugin in plugins]
+        ordered, stuck = self._dependency_order(batch)
+        if stuck:
+            raise PluginDependencyError(f"plugin dependency cycle involving {stuck}")
+        async with self._plugin_lock_for_loop():
+            for plugin, module in ordered:
+                record = self._prepare_plugin(plugin, module)
+                await self._activate_plugin(record)
+
+    async def load_config_plugins(self) -> None:
+        """Load the plugins named by ``BotConfig.plugins`` (T6.2).
+
+        Entries are dotted module paths (the module defines
+        ``PLUGIN`` or ``Plugin``) or plugin objects, loaded in
+        dependency order. Startup isolation: a plugin that cannot
+        be imported or loaded is logged and left marked failed;
+        the bot still starts and other plugins still load. Called
+        by :meth:`start`; also safe to call directly.
+        """
+        entries = list(self.config.plugins)
+        if not entries:
+            return
+        batch: list[tuple[Plugin, str | None]] = []
+        for entry in entries:
+            if isinstance(entry, str):
+                try:
+                    module_obj = importlib.import_module(entry)
+                    batch.append((plugin_from_module(module_obj, entry), entry))
+                except Exception as e:
+                    log.info(f"serve: plugin module {entry!r} not loaded: {e!r}")
+            else:
+                batch.append((entry, None))
+        ordered, stuck = self._dependency_order(batch)
+        if stuck:
+            log.info(f"serve: plugin dependency cycle involving {stuck}; skipped")
+        async with self._plugin_lock_for_loop():
+            for plugin, module in ordered:
+                try:
+                    record = self._prepare_plugin(plugin, module)
+                    await self._activate_plugin(record)
+                except PluginError as e:
+                    log.info(f"serve: config plugin not loaded: {e}")
 
     def help_text(self, community_id: str | None = None) -> str:
         unique = {cmd.name: cmd for cmd in self.commands.values()}
@@ -641,17 +1103,14 @@ class Bot:
         return "\n".join(lines)
 
     def _ensure_owner_commands(self) -> None:
-        """Register the built-in owner commands (``status``, ``shutdown``).
+        """Register the built-in owner commands.
 
+        ``status``, ``shutdown`` and ``reload <plugin>`` (T6.4).
         Only when an owner is configured: without one the owner_only
         gate would refuse everyone, so the commands would be dead
-        weight in help. Both run through the normal dispatch path, so
-        the owner_only gate is the check, exactly like a user command
-        registered with ``owner_only=True``.
-
-        ``reload`` is deliberately absent: it reloads plugins, the
-        plugin system lands in Phase 6, and a stub that pretends to
-        reload would be worse than not offering the command.
+        weight in help. All three run through the normal dispatch
+        path, so the owner_only gate is the check, exactly like a
+        user command registered with ``owner_only=True``.
         """
         if not self.config.owner_id:
             return
@@ -671,6 +1130,25 @@ class Bot:
 
             self._register_command(
                 "shutdown", _shutdown, "Shut the bot down", "", 0.0, (), True
+            )
+        if "reload" not in self.commands:
+
+            async def _reload(ctx: Context) -> None:
+                name = ctx.args.strip()
+                if not name:
+                    await ctx.reply("Usage: reload <plugin>")
+                    return
+                try:
+                    await self.reload_plugin(name)
+                except PluginNotLoadedError:
+                    await ctx.reply(f"Plugin {name} is not loaded.")
+                except PluginError as e:
+                    await ctx.reply(f"Could not reload {name}: {e}")
+                else:
+                    await ctx.reply(f"Reloaded plugin {name}.")
+
+            self._register_command(
+                "reload", _reload, "Reload a plugin", "<plugin>", 0.0, (), True
             )
 
     def get_self(self) -> tuple[str | None, str | None]:
@@ -844,8 +1322,16 @@ class Bot:
         async def terminal() -> Any:
             return await cmd.handler(ctx)
 
+        # Middleware owned by a plugin disabled in this community
+        # is skipped for this dispatch (T6.5).
+        disabled = self.settings_for(ctx.community_id).disabled_plugins
+        chain = [
+            middleware
+            for middleware in self._middleware
+            if self._handler_plugin.get(id(middleware)) not in disabled
+        ]
         nxt = terminal
-        for middleware in reversed(self._middleware):
+        for middleware in reversed(chain):
 
             async def step(
                 middleware: Middleware = middleware, nxt: Callable[..., Any] = nxt
@@ -895,18 +1381,37 @@ class Bot:
         log.info(f"serve: command {prefix}{name} from {shown}")
         ctx = Context(self, message, name, args)
         for hook in self._before:
+            hook_owner = self._handler_plugin.get(id(hook))
+            if hook_owner is not None and hook_owner in settings.disabled_plugins:
+                continue
+            previous = self._dispatch_plugin
+            self._dispatch_plugin = hook_owner
             try:
                 if await hook(ctx) is False:
                     return cmd is not None
             except Exception as e:
                 log.info(f"serve: hook error: {e!r}")
                 return cmd is not None
+            finally:
+                self._dispatch_plugin = previous
         if cmd is None:
             return False
         if cmd.owner_only and message.user_id != self.config.owner_id:
             log.info(
                 f"serve: owner-only command {prefix}{name} refused "
                 f"for {message.user_id}"
+            )
+            return False
+        plugin_owner = self._command_plugin.get(cmd.name)
+        if plugin_owner is not None and plugin_owner in settings.disabled_plugins:
+            log.info(
+                f"serve: command {prefix}{name} belongs to plugin "
+                f"{plugin_owner}, disabled in community "
+                f"{message.community_id}"
+            )
+            await self.say(
+                ctx.container_id,
+                f"{prefix}{cmd.name} is disabled in this community.",
             )
             return False
         if cmd.name in settings.disabled_commands:
@@ -949,6 +1454,9 @@ class Bot:
                 text = self.config.cooldown_reply.format(seconds=int(remaining) + 1)
                 await self.say(ctx.container_id, text)
             return False
+        # Waits a handler opens are attributed to the plugin that
+        # owns the command (Std §4), so unloading it cancels them.
+        self._dispatch_plugin = plugin_owner
         try:
             ctx.result = await self._run_pipeline(ctx, cmd)
         except ConversionError as e:
@@ -970,10 +1478,18 @@ class Bot:
             if self.config.error_reply:
                 await self.say(ctx.container_id, self.config.error_reply)
         for hook in self._after:
+            hook_owner = self._handler_plugin.get(id(hook))
+            if hook_owner is not None and hook_owner in settings.disabled_plugins:
+                continue
+            previous = self._dispatch_plugin
+            self._dispatch_plugin = hook_owner
             try:
                 await hook(ctx)
             except Exception as e:
                 log.info(f"serve: hook error: {e!r}")
+            finally:
+                self._dispatch_plugin = previous
+        self._dispatch_plugin = None
         return True
 
     def discover(self) -> tuple[dict[str, dict[str, Any]], str]:
@@ -1244,6 +1760,7 @@ class Bot:
     async def start(self) -> None:
         self._ensure_help()
         self._ensure_owner_commands()
+        await self.load_config_plugins()
         if self._api is None:
             token = self._token or self.config.token
             if not token:
