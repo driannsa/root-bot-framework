@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -50,6 +51,14 @@ def _type_name(value: object) -> str:
     return type(value).__name__
 
 
+# A dotted module name as it may appear in a plugin config entry:
+# identifier segments joined by single dots ("sibhelper",
+# "myplugins.dice"). Used to validate the modules a reload is
+# allowed to purge; anything else is refused before it can name a
+# sys.modules entry.
+MODULE_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$")
+
+
 @dataclass
 class BotConfig:
     token: SecretStr | None = None
@@ -58,8 +67,12 @@ class BotConfig:
     container_id: str | None = None
     communities: list[Any] = field(default_factory=list)
     # Plugins to load at startup (Std §4): dotted module paths
-    # (strings) or plugin objects, loaded in dependency order by
-    # Bot.load_config_plugins. Empty means no plugins, as before.
+    # (strings), plugin objects, or dicts of the form
+    # {"module": "myplugins.dice", "purge_modules": ["sibhelper"]}
+    # naming extra top-level modules a reload of that plugin also
+    # purges (see Bot._purge_plugin_modules for the exact scope).
+    # Loaded in dependency order by Bot.load_config_plugins. Empty
+    # means no plugins, as before.
     plugins: list[Any] = field(default_factory=list)
     error_reply: str | None = None
     poll_seconds: float = 2.0
@@ -77,6 +90,12 @@ class BotConfig:
     # shutdown_timeout is a real-time bound.
     plugin_setup_timeout: float = 30.0
     plugin_teardown_timeout: float = 10.0
+    # How long unload/reload waits for a plugin's context-spawned
+    # tasks to die after cancelling them (Std §4). A task that
+    # swallows CancelledError cannot hang the unload past this
+    # bound; it is warned about by name and abandoned. Real time,
+    # like the other plugin timeouts.
+    plugin_task_cancel_timeout: float = 5.0
     payload_dir: str | None = None
     owner_id: str | None = None
     auto_help: bool = True
@@ -116,6 +135,9 @@ class BotConfig:
             )
         if not isinstance(self.plugins, list):
             raise ConfigError(f"plugins must be a list, got {_type_name(self.plugins)}")
+        for entry in self.plugins:
+            if isinstance(entry, dict):
+                self._validate_plugin_entry(entry)
         for key in (
             "poll_seconds",
             "rescan_seconds",
@@ -123,6 +145,7 @@ class BotConfig:
             "shutdown_timeout",
             "plugin_setup_timeout",
             "plugin_teardown_timeout",
+            "plugin_task_cancel_timeout",
         ):
             value = getattr(self, key)
             if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -133,6 +156,8 @@ class BotConfig:
             raise ConfigError("plugin_setup_timeout must be positive")
         if self.plugin_teardown_timeout <= 0:
             raise ConfigError("plugin_teardown_timeout must be positive")
+        if self.plugin_task_cancel_timeout <= 0:
+            raise ConfigError("plugin_task_cancel_timeout must be positive")
         if self.rescan_seconds < 0:
             raise ConfigError("rescan_seconds must not be negative")
         if self.request_timeout <= 0:
@@ -181,6 +206,34 @@ class BotConfig:
             raise ConfigError(
                 f"settings_file must be a string or None, "
                 f"got {_type_name(self.settings_file)}"
+            )
+
+    @staticmethod
+    def _validate_plugin_entry(entry: dict[Any, Any]) -> None:
+        """Validate one dict-form plugin entry (Std §4).
+
+        The dict form exists to declare ``purge_modules``: extra
+        top-level modules a reload of this plugin purges from
+        sys.modules. Only the keys "module" and "purge_modules"
+        are defined, and every module named must be module-shaped
+        (see MODULE_NAME_RE): a purge list that could name anything
+        else would let config delete arbitrary sys.modules entries.
+        """
+        unknown = sorted(set(entry) - {"module", "purge_modules"})
+        if unknown:
+            raise ConfigError(f"plugin entry has unknown keys: {unknown}")
+        module = entry.get("module")
+        if not isinstance(module, str) or not MODULE_NAME_RE.match(module):
+            raise ConfigError(
+                f"plugin entry module must be a dotted module name, got {module!r}"
+            )
+        purge = entry.get("purge_modules", [])
+        if not isinstance(purge, list) or not all(
+            isinstance(name, str) and MODULE_NAME_RE.match(name) for name in purge
+        ):
+            raise ConfigError(
+                f"plugin entry purge_modules must be a list of dotted "
+                f"module names, got {purge!r}"
             )
 
 
@@ -249,6 +302,7 @@ def load_config(env_file: str | None = None, json_file: str | None = None) -> Bo
         "send_queue_size",
         "plugin_setup_timeout",
         "plugin_teardown_timeout",
+        "plugin_task_cancel_timeout",
         "payload_dir",
         "owner_id",
         "auto_help",
