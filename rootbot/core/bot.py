@@ -51,7 +51,7 @@ from rootbot.settings import (
     SettingsStore,
 )
 from rootbot.text import sanitize_mentions, split_message
-from rootbot.voiceio import VoicePlayer
+from rootbot.voice.session import VoicePlayer
 
 log = get_logger("rootbot.bot")
 

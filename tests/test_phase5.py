@@ -129,7 +129,7 @@ from rootbot.errors import (
 )
 from rootbot.music import Lavalink
 from rootbot.voice.player import Player
-from rootbot.voiceio import (
+from rootbot.voice.session import (
     AudioSource,
     ChunkedStreamSource,
     OwnedProcess,

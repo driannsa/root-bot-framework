@@ -62,7 +62,7 @@ select = ["E", "F", "I", "B", "UP", "ASYNC", "SIM", "RUF", "S", "T20", "PT", "C4
 "rootbot/voice/player.py" = ["S603"]
 # The ownership helper spawns children with fixed argument lists
 # supplied by its callers (ffmpeg, yt-dlp, curl); there is no shell.
-"rootbot/voiceio.py" = ["S603", "S607"]
+"rootbot/voice/session.py" = ["S603", "S607"]
 
 [tool.mypy]
 python_version = "3.11"

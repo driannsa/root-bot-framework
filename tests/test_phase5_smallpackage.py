@@ -295,7 +295,7 @@ import threading
 from examples.musicbot import musicbot as bot_module
 from examples.musicbot.musicbot import ServeBot
 from rootbot.testing import FakePlayer
-from rootbot.voiceio import PlaybackState, live_processes
+from rootbot.voice.session import PlaybackState, live_processes
 
 CFG = {
     "community_id": CA,

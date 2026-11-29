@@ -48,7 +48,7 @@ from rootbot.plugins import (
     VoiceConnection,
     VoiceFacade,
 )
-from rootbot.voiceio import FinishReason, VoiceEvent
+from rootbot.voice.session import FinishReason, VoiceEvent
 
 __version__ = "0.2.0"
 

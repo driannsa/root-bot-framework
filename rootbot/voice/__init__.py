@@ -7,8 +7,25 @@ before. The re-export doubles as the compatibility shim for the old
 path and is scheduled for removal at the next minor bump; new code
 should import from ``rootbot.voice.player`` or
 ``rootbot.voice.session``.
+
+The session layer (formerly ``rootbot.voiceio``) is re-exported here
+as well for convenience; its canonical public path remains
+``rootbot.voiceio`` until the same minor bump, so those names are
+deliberately not added to ``__all__``.
 """
 
 from rootbot.voice.player import Player, pipe_to_pcm_args, scale_pcm
+from rootbot.voice.session import AudioSource as AudioSource
+from rootbot.voice.session import ChunkedStreamSource as ChunkedStreamSource
+from rootbot.voice.session import FinishReason as FinishReason
+from rootbot.voice.session import OwnedProcess as OwnedProcess
+from rootbot.voice.session import PlaybackState as PlaybackState
+from rootbot.voice.session import TrackProvider as TrackProvider
+from rootbot.voice.session import VoiceEvent as VoiceEvent
+from rootbot.voice.session import VoicePlayer as VoicePlayer
+from rootbot.voice.session import VoiceSession as VoiceSession
+from rootbot.voice.session import live_processes as live_processes
+from rootbot.voice.session import require_ffmpeg as require_ffmpeg
+from rootbot.voice.session import spawn_process as spawn_process
 
 __all__ = ["Player", "pipe_to_pcm_args", "scale_pcm"]

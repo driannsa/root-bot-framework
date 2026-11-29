@@ -69,7 +69,7 @@ from rootbot.errors import (
 from rootbot.logging import get_logger
 from rootbot.text import sanitize_mentions, split_message
 from rootbot.urlfetch import FetchPipe, FetchPolicy, validate_url_syntax
-from rootbot.voiceio import FinishReason, PlaybackState, VoiceEvent, VoicePlayer
+from rootbot.voice.session import FinishReason, PlaybackState, VoiceEvent, VoicePlayer
 
 if TYPE_CHECKING:
     import logging

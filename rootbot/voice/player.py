@@ -12,7 +12,7 @@ from typing import Any
 from livekit import rtc
 
 from rootbot.urlfetch import FetchPipe, FetchPolicy, UrlFetch
-from rootbot.voiceio import (
+from rootbot.voice.session import (
     ChunkedStreamSource,
     OwnedProcess,
     require_ffmpeg,

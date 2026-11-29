@@ -16,7 +16,7 @@ from rootbot.errors import TokenMissingError, VoicePlaybackError
 from rootbot.music import Lavalink, clean_query, youtube_id
 from rootbot.plugins import VoiceConnection
 from rootbot.voice.player import Player as _BasePlayer
-from rootbot.voiceio import (
+from rootbot.voice.session import (
     FinishReason,
     PlaybackState,
     TrackProvider,

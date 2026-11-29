@@ -32,7 +32,7 @@ from rootbot.testing import (
     fake_community,
     fake_message,
 )
-from rootbot.voiceio import require_ffmpeg
+from rootbot.voice.session import require_ffmpeg
 
 CA = "aaaaaaaa-1111-4111-8111-111111111111"
 TA = "aaaaaaaa-5555-4555-8555-555555555555"
@@ -314,7 +314,7 @@ def test_bot_requires_satisfied_runs_the_handler():
 from examples.musicbot import musicbot as bot_module
 from examples.musicbot.musicbot import ServeBot
 from rootbot.testing import FakePlayer
-from rootbot.voiceio import live_processes
+from rootbot.voice.session import live_processes
 
 VA = "aaaaaaaa-3333-4333-8333-333333333333"
 CFG = {
