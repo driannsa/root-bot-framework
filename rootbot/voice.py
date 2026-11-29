@@ -63,6 +63,8 @@ class Player:
         self.gain: float = 1.0
         self.paused: bool = False
         self.connected: bool = False
+        self.dropped: bool = False
+        self.on_disconnect: Any = None
         self.play_started: float | None = None
         self.pause_accum: float = 0.0
         self.pause_began: float | None = None
@@ -74,6 +76,20 @@ class Player:
         opts = rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE)
         await self.room.local_participant.publish_track(track, opts)
         self.connected = True
+        self.dropped = False
+        # Drop detection, transport side: LiveKit's Room is an event
+        # emitter and fires "disconnected" when the session dies.
+        # Rooms without an emitter (test doubles) are covered by the
+        # consumer's watchdog polling `connected` instead.
+        on = getattr(self.room, "on", None)
+        if callable(on):
+            on("disconnected", self._room_disconnected)
+
+    def _room_disconnected(self, *args: Any) -> None:
+        self.connected = False
+        self.dropped = True
+        if self.on_disconnect is not None:
+            self.on_disconnect()
 
     async def play_tone(self, seconds: float = 10, freq: float = 440) -> None:
         total = int(SAMPLE_RATE * seconds)
@@ -196,3 +212,4 @@ class Player:
         self.stop_current()
         await self.room.disconnect()
         self.connected = False
+        self.dropped = False

@@ -53,6 +53,7 @@ class _FakeRoom:
     def __init__(self):
         self.local_participant = _FakeLocalParticipant()
         self.connected_to = None
+        self.handlers = {}
         _FakeRoom.instances.append(self)
 
     async def connect(self, url, jwt):
@@ -60,6 +61,14 @@ class _FakeRoom:
 
     async def disconnect(self):
         self.connected_to = None
+
+    def on(self, event, callback):
+        self.handlers.setdefault(event, []).append(callback)
+        return callback
+
+    def fire(self, event):
+        for callback in self.handlers.get(event, []):
+            callback()
 
 
 class _FakeAudioFrame:
@@ -290,6 +299,26 @@ def test_player_stop_current_stops_and_reaps_both_processes():
     assert feed not in live_processes()
     assert not _pid_alive(pids[0])
     assert not _pid_alive(pids[1])
+
+
+def test_player_room_disconnect_event_marks_dropped():
+    async def scenario():
+        player = Player("wss://fake.invalid", "jwt")
+        await player.connect()
+        assert player.connected is True
+        assert player.dropped is False
+        assert "disconnected" in player.room.handlers
+        fired = []
+        player.on_disconnect = lambda: fired.append(True)
+        player.room.fire("disconnected")
+        assert player.connected is False
+        assert player.dropped is True
+        assert fired == [True]
+        # An intentional disconnect is not a drop.
+        await player.disconnect()
+        assert player.dropped is False
+
+    asyncio.run(scenario())
 
 
 @pytest.mark.needs_ffmpeg

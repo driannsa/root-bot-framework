@@ -61,9 +61,16 @@ def require_ffmpeg() -> str:
 
 @runtime_checkable
 class VoiceSession(Protocol):
-    """A joined voice session: connect, disconnect, report state."""
+    """A joined voice session: connect, disconnect, report state.
+
+    ``dropped`` is the drop-detection surface: it turns True when
+    the transport reports the session is gone (or a watchdog infers
+    it from ``connected`` flipping), and resets on connect and on an
+    intentional disconnect. Consumers poll it; nothing here pushes.
+    """
 
     connected: bool
+    dropped: bool
 
     async def connect(self) -> None: ...
 

@@ -198,6 +198,8 @@ class FakePlayer:
 
     def __init__(self, fail_connect: bool = False):
         self.connected = False
+        self.dropped = False
+        self.on_disconnect: Any = None
         self.gain = 1.0
         self.paused = False
         self.last_elapsed = 0.0
@@ -210,10 +212,29 @@ class FakePlayer:
         if self.fail_connect:
             raise RuntimeError("fake voice join failure")
         self.connected = True
+        self.dropped = False
 
     async def disconnect(self) -> None:
         self.stop_current()
         self.connected = False
+        self.dropped = False
+
+    def simulate_drop(self, elapsed: float | None = None) -> None:
+        """Pretend the transport dropped mid-session.
+
+        The session reports not-connected and dropped, and the
+        ``on_disconnect`` callback fires, mirroring the real
+        player's room event. ``elapsed`` sets how much of the
+        current track had played when the drop hit. A playback in
+        flight is the caller's to interrupt (raise from
+        ``play_process``), the way a dead room interrupts it.
+        """
+        if elapsed is not None:
+            self.last_elapsed = elapsed
+        self.connected = False
+        self.dropped = True
+        if self.on_disconnect is not None:
+            self.on_disconnect()
 
     async def play_process(self, proc: Any) -> None:
         self.proc = proc
