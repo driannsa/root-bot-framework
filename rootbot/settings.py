@@ -1,11 +1,14 @@
 """Per-community settings with a pluggable storage backend (ADR-006).
 
 A community can override the bot's command prefix and disable
-individual commands (and, from Phase 6, plugins). Settings live
-behind the :class:`SettingsStore` protocol; the default backend is
-one JSON file, and a Bot without a settings file uses an in-memory
-store that always returns defaults, so behaviour is unchanged until
-someone actually configures a community.
+individual commands (and, from Phase 6, plugins), and can carry
+bot-specific settings: the music bot reads the ``autoplay`` and
+``idle_leave_seconds`` overrides from here (Phase 5, T5.6).
+Settings live behind the :class:`SettingsStore` protocol; the
+default backend is one JSON file, and a Bot without a settings
+file uses an in-memory store that always returns defaults, so
+behaviour is unchanged until someone actually configures a
+community.
 """
 
 import json
@@ -28,17 +31,27 @@ __all__ = [
 @dataclass(frozen=True)
 class CommunitySettings:
     """One community's overrides. An all-default instance means
-    "no overrides": the global BotConfig applies in full."""
+    "no overrides": the global BotConfig applies in full.
+
+    ``autoplay`` and ``idle_leave_seconds`` are the music settings
+    (T5.6): ``None`` means "no override", and the music bot falls
+    back to its runtime toggle / built-in default, which is exactly
+    the pre-Phase-5 behaviour.
+    """
 
     prefix: str | None = None
     disabled_commands: frozenset[str] = field(default_factory=frozenset)
     disabled_plugins: frozenset[str] = field(default_factory=frozenset)
+    autoplay: bool | None = None
+    idle_leave_seconds: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "prefix": self.prefix,
             "disabled_commands": sorted(self.disabled_commands),
             "disabled_plugins": sorted(self.disabled_plugins),
+            "autoplay": self.autoplay,
+            "idle_leave_seconds": self.idle_leave_seconds,
         }
 
     @classmethod
@@ -47,10 +60,18 @@ class CommunitySettings:
         prefix = data.get("prefix")
         if not isinstance(prefix, str) or not prefix:
             prefix = None
+        autoplay = data.get("autoplay")
+        if not isinstance(autoplay, bool):
+            autoplay = None
+        idle = data.get("idle_leave_seconds")
+        if not isinstance(idle, int) or isinstance(idle, bool) or idle <= 0:
+            idle = None
         return cls(
             prefix=prefix,
             disabled_commands=_str_set(data.get("disabled_commands")),
             disabled_plugins=_str_set(data.get("disabled_plugins")),
+            autoplay=autoplay,
+            idle_leave_seconds=idle,
         )
 
 

@@ -480,9 +480,22 @@ class ServeBot(Bot):
             self.idle_task.cancel()
             self.idle_task = None
 
+    def autoplay_enabled(self):
+        """Autoplay where the bot is playing: a stored per-community
+        setting (T5.6) wins over the runtime !autoplay toggle; with
+        nothing stored the toggle is the whole story, exactly as
+        before Phase 5."""
+        override = self.settings_for(self.voice_community).autoplay
+        return self.autoplay if override is None else override
+
+    def idle_leave_seconds(self):
+        """Idle-leave delay: per-community override or the default."""
+        override = self.settings_for(self.voice_community).idle_leave_seconds
+        return IDLE_LEAVE_SECONDS if override is None else override
+
     async def idle_leave(self):
         try:
-            await self.clock.sleep(IDLE_LEAVE_SECONDS)
+            await self.clock.sleep(self.idle_leave_seconds())
             if self.player and not self.current and not self.queue:
                 await self.leave_voice()
                 print("serve: idle auto-leave", flush=True)
@@ -494,7 +507,7 @@ class ServeBot(Bot):
         self.idle_task = asyncio.ensure_future(self.idle_leave())
 
     async def autoplay_refill(self):
-        if not self.autoplay or self.leave_now or not self.history:
+        if not self.autoplay_enabled() or self.leave_now or not self.history:
             return False
         last = self.history[-1]
         video_id = youtube_id(last["url"])

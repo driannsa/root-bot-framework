@@ -687,3 +687,100 @@ def test_leave_voice_disconnects_and_clears_state():
     assert bot.player is None
     assert bot.voice_container is None
     assert bot.voice_community is None
+
+
+# --- T5.6: per-community music settings -------------------------------
+
+
+def test_community_settings_music_fields_roundtrip(tmp_path):
+    from rootbot.settings import (
+        CommunitySettings,
+        JsonSettingsStore,
+        MemorySettingsStore,
+    )
+
+    settings = CommunitySettings(autoplay=True, idle_leave_seconds=42)
+    assert CommunitySettings.from_dict(settings.to_dict()) == settings
+
+    store = JsonSettingsStore(str(tmp_path / "settings.json"))
+    store.save(CA, settings)
+    assert store.load(CA) == settings
+    assert store.load(CB) == CommunitySettings()
+
+    memory = MemorySettingsStore()
+    memory.save(CA, settings)
+    assert memory.load(CA).autoplay is True
+    assert memory.load(CA).idle_leave_seconds == 42
+
+
+def test_community_settings_music_fields_tolerant_parse():
+    from rootbot.settings import CommunitySettings
+
+    parsed = CommunitySettings.from_dict({"autoplay": "yes", "idle_leave_seconds": -3})
+    assert parsed.autoplay is None
+    assert parsed.idle_leave_seconds is None
+    parsed = CommunitySettings.from_dict({"idle_leave_seconds": True})
+    assert parsed.idle_leave_seconds is None
+    parsed = CommunitySettings.from_dict({"autoplay": False})
+    assert parsed.autoplay is False
+
+
+def test_music_settings_defaults_are_current_behaviour():
+    bot = make_serve_bot()
+    assert bot.autoplay_enabled() is False
+    assert bot.idle_leave_seconds() == bot_module.IDLE_LEAVE_SECONDS == 300
+    bot.autoplay = True
+    assert bot.autoplay_enabled() is True
+
+
+def test_music_settings_override_wins_per_community():
+    from rootbot.settings import CommunitySettings
+
+    bot = make_serve_bot()
+    bot.autoplay = True
+    bot.set_settings(CA, CommunitySettings(autoplay=False, idle_leave_seconds=7))
+    bot.voice_community = CA
+    assert bot.autoplay_enabled() is False
+    assert bot.idle_leave_seconds() == 7
+    # Another community is untouched by CA's record.
+    bot.voice_community = CB
+    assert bot.autoplay_enabled() is True
+    assert bot.idle_leave_seconds() == 300
+
+
+def test_autoplay_refill_honours_community_override():
+    from rootbot.settings import CommunitySettings
+
+    bot = make_serve_bot()
+    bot.autoplay = True
+    bot.voice_community = CA
+    bot.set_settings(CA, CommunitySettings(autoplay=False))
+    bot.history = [bot.make_item(serve_track("v1"), MSG)]
+    assert asyncio.run(bot.autoplay_refill()) is False
+    assert not bot.queue
+
+
+def test_idle_leave_uses_community_override():
+    from rootbot.settings import CommunitySettings
+    from rootbot.testing import FakeClock
+
+    bot = make_serve_bot()
+    bot.set_settings(CA, CommunitySettings(idle_leave_seconds=7))
+    bot.voice_community = CA
+    bot.player = FrameworkFakePlayer()
+    clock = FakeClock()
+    bot._clock_obj = clock
+
+    async def scenario():
+        task = asyncio.ensure_future(bot.idle_leave())
+        for _ in range(5):
+            await asyncio.sleep(0)
+        clock.advance(6)
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert bot.player is not None  # not yet: 6 < 7
+        clock.advance(1)
+        await task
+
+    asyncio.run(scenario())
+    assert bot.player is None  # left once the override elapsed
