@@ -173,8 +173,11 @@ class MusicPlugin:
     ServeBot is assembled by loading this plugin through the
     framework's plugin contract, so everything it registers is
     attributed to "music": it can be inspected, disabled per
-    community, unloaded, and reloaded by the owner's reload
-    command, exactly like any other plugin.
+    community, and unloaded, exactly like any other plugin. The
+    plugin is constructed with the ServeBot it assembles: under
+    contract v2 a plugin's lifecycle methods receive only the
+    narrow PluginContext, so a first-party assembly plugin holds
+    its host directly.
 
     Teardown follows the owner's reload decision (2026-11-29):
     stop playback, leave voice, and leave no tasks behind. The
@@ -184,13 +187,18 @@ class MusicPlugin:
 
     name = "music"
     version = "1.0.0"
+    api_version = 1
     requires_framework = ">=0.2,<0.3"
     dependencies = ()
 
-    def setup(self, bot):
-        bot._register_framework()
+    def __init__(self, host):
+        self._host = host
 
-    async def teardown(self, bot):
+    async def setup(self, ctx):
+        self._host._register_framework(ctx)
+
+    async def teardown(self, ctx):
+        bot = self._host
         bot.interrupted = True
         if bot.player is not None:
             bot.player.stop_current()
@@ -253,12 +261,15 @@ class ServeBot(Bot):
         self._queue_generation = 0
         # The bot is assembled through the plugin contract: loading
         # MusicPlugin runs the registration with "music" as the
-        # attribution scope. Its setup is synchronous bookkeeping,
-        # so the sync loader can finish during __init__.
-        self._load_plugin_sync(MusicPlugin())
+        # attribution scope. Its setup is registration-only
+        # bookkeeping through the PluginContext, so the sync loader
+        # can drive the (async-only) setup during __init__, before
+        # any event loop exists.
+        self._load_plugin_sync(MusicPlugin(self))
 
-    def _register_framework(self):
-        fw = self
+    def _register_framework(self, fw):
+        # fw is the MusicPlugin's PluginContext: every registration
+        # below is attributed to "music" by the framework.
 
         @fw.event
         async def on_ready(bot):
