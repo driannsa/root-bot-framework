@@ -31,7 +31,7 @@ from rootbot.errors import (
 )
 from rootbot.logging import get_logger, register_secret
 from rootbot.middleware import Middleware
-from rootbot.models import Channel, Community, Member, Message, User
+from rootbot.models import Channel, Community, Member, Message, User, VoiceMember
 from rootbot.plugins import (
     PLUGIN_API_VERSION,
     SLUG_RE,
@@ -39,6 +39,7 @@ from rootbot.plugins import (
     PluginContext,
     PluginInfo,
     PluginState,
+    VoiceConnection,
     _PluginRecord,
     check_framework_specifier,
     plugin_from_module,
@@ -50,6 +51,7 @@ from rootbot.settings import (
     SettingsStore,
 )
 from rootbot.text import sanitize_mentions, split_message
+from rootbot.voiceio import VoicePlayer
 
 log = get_logger("rootbot.bot")
 
@@ -412,6 +414,19 @@ class Bot:
         # §4): reload resolves names against this set only, never
         # against the filesystem or the import system.
         self._configured_plugins: set[str] = set()
+        # Plugin voice (Std §4): the registry of live plugin voice
+        # connections, keyed by community id. A community has ONE
+        # connection across all plugins; the connection records its
+        # owning plugin. Unload and per-community disable both leave
+        # connections through this registry.
+        self._voice_connections: dict[str, VoiceConnection] = {}
+        self._voice_leave_tasks: set[asyncio.Task[None]] = set()
+        # How voice players are made for plugin voice connections:
+        # a callable (livekit_url, jwt) -> VoicePlayer. None means
+        # the framework default (rootbot.voice.Player). Tests and
+        # embedders substitute fakes or wrapped players here; the
+        # session itself (api.session_create) is always the bot's.
+        self.voice_player_factory: Callable[[str, str], VoicePlayer] | None = None
 
     @property
     def clock(self) -> Clock:
@@ -933,6 +948,9 @@ class Bot:
         the task, and abandoned: the unload completes without it.
         """
         tasks = [task for task in record.tasks if not task.done()]
+        # Pending ctx.edit flushes are plugin work too: cancel them
+        # with the spawned tasks (their waiters resolve False).
+        tasks += [task for task in record.edit_tasks if not task.done()]
         for task in tasks:
             task.cancel()
         if tasks:
@@ -948,6 +966,7 @@ class Bot:
                         f"unload continues without it"
                     )
         record.tasks.clear()
+        record.edit_tasks.clear()
 
     def _remove_plugin_registrations(self, record: _PluginRecord) -> None:
         """Remove exactly what a plugin registered, by identity."""
@@ -1154,10 +1173,88 @@ class Bot:
                 log.info(f"serve: plugin {name} teardown error: {e!r}")
             self._remove_plugin_registrations(record)
             await self._cancel_plugin_tasks(record)
+            await self._leave_plugin_voice(name)
         del self._plugins[name]
         log.info(f"serve: plugin {name} unloaded")
         if timeout_error is not None:
             raise timeout_error
+
+    def _voice_members(self, community_id: str, channel_id: str) -> list[VoiceMember]:
+        """The members in one voice channel (Std §4).
+
+        Prefers the API's rich presence (mute/deafen/video flags);
+        falls back to wrapping the plain member id list for API
+        clients that only offer that.
+        """
+        api = self.api
+        presence = getattr(api, "webrtc_presence", None)
+        if callable(presence):
+            return list(presence(community_id, channel_id))
+        return [
+            VoiceMember(
+                user_id=user_id, channel_id=channel_id, community_id=community_id
+            )
+            for user_id in api.webrtc_members(community_id, channel_id)
+        ]
+
+    async def _voice_create_player(
+        self, community_id: str, channel_id: str
+    ) -> VoicePlayer:
+        """A new, unconnected voice player for one channel (Std §4).
+
+        The session is created through the bot's API client (in the
+        executor: it is blocking HTTP), and the player itself comes
+        from :attr:`voice_player_factory` when one is installed,
+        else the framework's LiveKit player. The LiveKit import is
+        lazy: bots that never join voice never need it installed.
+        """
+        loop = asyncio.get_running_loop()
+        _backend, url, jwt = await loop.run_in_executor(
+            None, self.api.session_create, community_id, channel_id
+        )
+        factory = self.voice_player_factory
+        if factory is not None:
+            return factory(url, jwt)
+        from rootbot.voice import Player
+
+        return Player(url, jwt)
+
+    async def _leave_plugin_voice(self, plugin_name: str) -> None:
+        """Leave every voice connection a plugin owns (Std §4).
+
+        Part of unload (and so of reload): a plugin never keeps a
+        voice connection past its own removal. Failures are logged
+        by the connection's force-leave and never block the unload.
+        """
+        owned = [
+            conn
+            for conn in self._voice_connections.values()
+            if conn._plugin_name == plugin_name
+        ]
+        for conn in owned:
+            await conn._force_leave()
+
+    def _schedule_voice_leave(self, conn: VoiceConnection) -> None:
+        """Leave a connection from a synchronous context (Std §4).
+
+        Per-community disable is a settings write (synchronous);
+        the leave itself is async, so it is scheduled on the
+        running loop and tracked until done. With no running loop
+        there is nothing to schedule on: the join path refuses
+        disabled plugins, and the stale entry is replaced or left
+        at the next join or unload.
+        """
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            log.info(
+                f"serve: voice leave for plugin {conn._plugin_name} "
+                f"in {conn.community_id} deferred (no running loop)"
+            )
+            return
+        task = asyncio.ensure_future(conn._force_leave())
+        self._voice_leave_tasks.add(task)
+        task.add_done_callback(self._voice_leave_tasks.discard)
 
     async def unload_plugin(self, name: str) -> None:
         """Unload a plugin: teardown, then remove everything it
@@ -1324,6 +1421,7 @@ class Bot:
             )
         self._remove_plugin_registrations(record)
         await self._cancel_plugin_tasks(record)
+        await self._leave_plugin_voice(record.name)
         return failure
 
     async def reload_plugin(self, name: str) -> None:
@@ -1752,8 +1850,19 @@ class Bot:
         return self.settings_store.load(community_id)
 
     def set_settings(self, community_id: str, settings: CommunitySettings) -> None:
-        """Replace a community's settings, persisted through the store."""
+        """Replace a community's settings, persisted through the store.
+
+        Voice follows gating (Std §4): a plugin that becomes
+        disabled in this community while holding the community's
+        voice connection leaves that connection.
+        """
+        before = self.settings_store.load(community_id)
         self.settings_store.save(community_id, settings)
+        newly_disabled = set(settings.disabled_plugins) - set(before.disabled_plugins)
+        if newly_disabled:
+            conn = self._voice_connections.get(community_id)
+            if conn is not None and conn._plugin_name in newly_disabled:
+                self._schedule_voice_leave(conn)
 
     def effective_prefix(self, community_id: str | None) -> str:
         """The prefix that routes commands in a community right now."""
