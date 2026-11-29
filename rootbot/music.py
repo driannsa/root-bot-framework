@@ -7,8 +7,8 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+from rootbot.core.models import Track
 from rootbot.errors import APIError, NetworkError, ProtocolError, RateLimitError
-from rootbot.models import Track
 from rootbot.voiceio import OwnedProcess, spawn_process
 
 __all__ = ["Lavalink", "clean_query", "info_track", "youtube_id"]

@@ -526,7 +526,7 @@ def test_fake_player_fail_connect():
 
 
 def test_fake_track_provider_behaviour():
-    from rootbot.models import Track
+    from rootbot.core.models import Track
     from rootbot.testing import FakeTrackProvider
 
     song = Track(title="Song", url="https://example.com/song", duration=1000)

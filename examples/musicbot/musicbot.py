@@ -11,8 +11,8 @@ from urllib.parse import urlparse
 from rootbot.bot import Bot
 from rootbot.client import RetryPolicy, RootApi
 from rootbot.config import BotConfig, load_token
+from rootbot.core.models import Message
 from rootbot.errors import TokenMissingError, VoicePlaybackError
-from rootbot.models import Message
 from rootbot.music import Lavalink, clean_query, youtube_id
 from rootbot.plugins import VoiceConnection
 from rootbot.voice import Player as _BasePlayer

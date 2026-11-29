@@ -19,8 +19,8 @@ from rootbot.errors import (
 )
 
 __all__ = ["RetryPolicy", "RootApi"]
+from rootbot.core.models import Channel, Community, Message, VoiceMember
 from rootbot.logging import get_logger, register_secret
-from rootbot.models import Channel, Community, Message, VoiceMember
 
 API = "https://api.rootapp.com"
 REQUEST_TIMEOUT = 30

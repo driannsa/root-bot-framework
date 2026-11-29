@@ -56,6 +56,7 @@ from urllib.parse import urlparse
 
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
+from rootbot.core.models import VoiceMember
 from rootbot.errors import (
     PluginError,
     PluginNotLoadedError,
@@ -66,7 +67,6 @@ from rootbot.errors import (
     VoicePlaybackError,
 )
 from rootbot.logging import get_logger
-from rootbot.models import VoiceMember
 from rootbot.text import sanitize_mentions, split_message
 from rootbot.urlfetch import FetchPipe, FetchPolicy, validate_url_syntax
 from rootbot.voiceio import FinishReason, PlaybackState, VoiceEvent, VoicePlayer

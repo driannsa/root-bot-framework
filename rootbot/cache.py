@@ -1,7 +1,7 @@
 from collections import OrderedDict
 from typing import Any
 
-from rootbot.models import Channel, Community, Member, User
+from rootbot.core.models import Channel, Community, Member, User
 
 __all__ = ["EntityCache"]
 

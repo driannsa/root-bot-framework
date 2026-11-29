@@ -14,6 +14,7 @@ from rootbot.client import RootApi
 from rootbot.clock import Clock, as_clock
 from rootbot.config import MODULE_NAME_RE, BotConfig, SecretStr
 from rootbot.converters import parse_bool, parse_duration, parse_float, parse_int
+from rootbot.core.models import Channel, Community, Member, Message, User, VoiceMember
 from rootbot.errors import (
     AuthError,
     ConfigError,
@@ -31,7 +32,6 @@ from rootbot.errors import (
 )
 from rootbot.logging import get_logger, register_secret
 from rootbot.middleware import Middleware
-from rootbot.models import Channel, Community, Member, Message, User, VoiceMember
 from rootbot.plugins import (
     PLUGIN_API_VERSION,
     SLUG_RE,

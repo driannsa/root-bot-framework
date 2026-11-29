@@ -22,6 +22,7 @@ import rootbot.client as client_module
 from rootbot import wire
 from rootbot.client import RootApi, _parse_message
 from rootbot.config import BotConfig, SecretStr, load_config, load_token
+from rootbot.core.models import Channel, Message
 from rootbot.errors import (
     APIError,
     ConfigError,
@@ -31,7 +32,6 @@ from rootbot.errors import (
     RateLimitError,
     RootBotError,
 )
-from rootbot.models import Channel, Message
 
 CA = "aaaaaaaa-1111-4111-8111-111111111111"
 TA = "aaaaaaaa-5555-4555-8555-555555555555"

@@ -16,6 +16,7 @@ from rootbot.cache import EntityCache
 from rootbot.client import RetryPolicy, RootApi
 from rootbot.config import BotConfig, load_config
 from rootbot.converters import convert, parse_duration, parse_int
+from rootbot.core.models import Member, Role, User
 from rootbot.errors import (
     APIError,
     AuthError,
@@ -26,7 +27,6 @@ from rootbot.errors import (
 )
 from rootbot.logging import RedactionFilter, redact, register_secret
 from rootbot.middleware import logging_middleware, rate_limit_middleware
-from rootbot.models import Member, Role, User
 from rootbot.testing import (
     FakeClock,
     FakeRootApi,

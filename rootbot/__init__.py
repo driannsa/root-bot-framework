@@ -3,6 +3,16 @@ from rootbot.cache import EntityCache
 from rootbot.client import RetryPolicy, RootApi
 from rootbot.clock import Clock, SystemClock
 from rootbot.config import BotConfig, SecretStr, load_config, load_token
+from rootbot.core.models import (
+    Channel,
+    Community,
+    Member,
+    Message,
+    Role,
+    Track,
+    User,
+    VoiceMember,
+)
 from rootbot.deprecation import RootBotDeprecationWarning, warn_deprecated
 from rootbot.diagnostics import SetupError, run_preflight
 from rootbot.errors import (
@@ -28,16 +38,6 @@ from rootbot.errors import (
     VoicePlaybackError,
     VoiceUrlRejectedError,
     WaitTimeoutError,
-)
-from rootbot.models import (
-    Channel,
-    Community,
-    Member,
-    Message,
-    Role,
-    Track,
-    User,
-    VoiceMember,
 )
 from rootbot.plugins import (
     PLUGIN_API_VERSION,

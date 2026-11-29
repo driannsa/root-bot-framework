@@ -21,8 +21,8 @@ from collections.abc import AsyncIterator, Callable
 from enum import StrEnum
 from typing import IO, Any, Protocol, runtime_checkable
 
+from rootbot.core.models import Track
 from rootbot.errors import ConfigError
-from rootbot.models import Track
 
 __all__ = [
     "AudioSource",
