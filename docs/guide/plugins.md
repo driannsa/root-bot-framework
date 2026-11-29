@@ -13,6 +13,12 @@ load plugins you have read. The framework never downloads a plugin
 or executes remote code; a plugin exists because the operator put
 it in config.
 
+The plugin contract is **provisional**. It is at
+`PLUGIN_API_VERSION` 1, and it may change before the framework
+reaches 1.0. The versioning rules at the end of this page say what
+kind of change bumps the number and what a plugin author has to do
+when it does.
+
 ## Writing a plugin
 
 A plugin is an object with five attributes and two async methods:
@@ -55,19 +61,35 @@ it a plugin can:
 - send messages (`await ctx.send(container_id, text)`), through the
   bot's normal send path;
 - read per-community settings (`ctx.settings(community_id)`);
-- keep private state in `ctx.storage`, an in-memory key-value
-  namespace that belongs to this plugin alone and is dropped when
-  the plugin unloads;
+- keep private state in `ctx.storage`, a key-value namespace that
+  belongs to this plugin alone. Storage is non-persistent: it lives
+  in memory only, is dropped when the plugin unloads, and does not
+  survive a bot restart. A plugin that needs persistence must use
+  its own storage through its own code;
 - read the bot's clock (`ctx.clock`) and log through `ctx.logger`;
 - start tracked background work with `ctx.spawn(coro)`.
 
 The context deliberately has no Bot, no Root adapter or client, no
 access to other plugins, and no load, unload or shutdown controls.
 
+The context is **not a security boundary**. It exists so the
+framework can attribute a plugin's registrations and tasks to it
+and clean them up on unload, and so well-behaved plugins do not
+depend on framework internals. It is not isolation: a plugin's
+command and event handlers receive the framework's regular command
+`Context`, which exposes the Bot, and plugin code runs in the
+bot's process with the bot's permissions regardless. Only load
+plugins you trust, exactly as the trust model above says.
+
 Everything registered or spawned through the context is attributed
 to the plugin. On unload, the framework removes exactly those
 registrations and cancels exactly those tasks, including work a
 handler started later through a context it kept from setup.
+Cancellation is bounded by `BotConfig.plugin_task_cancel_timeout`
+(default 5 s): a task that swallows its cancellation and keeps
+running is warned about by name in the plugin's log and abandoned,
+so it cannot hang the unload. A spawned task that raises has the
+exception logged through `ctx.logger`.
 
 ### Rules the loader enforces
 
@@ -104,6 +126,19 @@ arguments):
 BotConfig(plugins=["myplugins.dice", "myplugins.modtools"])
 ```
 
+An entry may instead be a dict with a `module` and a
+`purge_modules` list. `purge_modules` names extra top-level
+modules a reload of this plugin also purges from `sys.modules`
+(the reload scope is defined under Reload below). It exists for a
+plugin package that imports a top-level sibling helper module:
+the helper is outside the plugin's own package, so without the
+declaration a reload would keep the helper's old code and state.
+
+```python
+BotConfig(plugins=[{"module": "myplugins.dice",
+                    "purge_modules": ["dicehelpers"]}])
+```
+
 Plugins can also be handed to `await bot.load_plugin(plugin)` as
 objects, and batches to `await bot.load_plugins([...])`, which
 loads them in dependency order. A plugin that fails during startup
@@ -120,13 +155,20 @@ reloads a plugin at runtime, under strict rules:
   that did not come from `BotConfig.plugins`.
 - **Object-loaded plugins cannot be reloaded.** There is no module
   to re-import. Unload the object and load the new one instead.
-- **Reload is a fresh import of the plugin's own package tree.**
-  Before importing, the framework purges `sys.modules` entries
-  under the plugin's module prefix: the module itself and its
-  submodules are re-executed from disk. Modules outside that prefix
-  are not reloaded. Shared libraries and framework modules keep
-  their state, and any code that imported names from the plugin
-  earlier keeps the objects it already has.
+- **Reload is a fresh import of a defined purge set.** Before
+  importing, the framework purges a `sys.modules` set defined
+  exactly: the plugin's **root package** (the top-level package of
+  its configured module, so `myplugins` for `myplugins.dice`),
+  meaning that package and every submodule under it, plus any
+  extra modules the plugin's config entry declared in
+  `purge_modules`, each with its submodules. Matching is on
+  package boundaries only (an exact name, or a name followed by a
+  dot), so purging `music` can never remove `musicbox`. Plugins
+  that share a top-level package share a purge root: reloading one
+  re-imports the shared tree. Nothing else is ever purged.
+  Framework modules and shared libraries the entry did not declare
+  keep their state, and any code that imported names from the
+  plugin earlier keeps the objects it already has.
 - **A failed reload leaves the plugin unloaded.** If teardown times
   out or raises, the re-import fails, or the new setup fails, the
   old registrations stay removed, no new ones remain, the plugin
@@ -146,7 +188,10 @@ community's settings (`disabled_plugins`). A disabled plugin's
 commands refuse with a "disabled in this community" reply, its
 event handlers and middleware are skipped for that community, and
 its commands are hidden from that community's help. Other
-communities are unaffected.
+communities are unaffected. One exception: if the disabled plugin
+is the one providing `help`, the framework's own help answers in
+that community instead of the refusal, listing only the commands
+that run there.
 
 ## Versioning
 
