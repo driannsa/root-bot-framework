@@ -957,15 +957,41 @@ class Bot:
         watcher = self.watcher
         if watcher is None:
             return
-        while self.running:
-            try:
-                for message in watcher.poll_all():
-                    await self.dispatch(message)
-                self._last_poll_at = self._now()
-            except Exception as e:
-                log.info(f"serve: poll error: {e!r}")
-            await self.emit("on_tick", self)
-            await self._sleep(self.config.poll_seconds)
+        pending: set[asyncio.Task[bool]] = set()
+
+        def _dispatch_done(task: asyncio.Task[bool]) -> None:
+            pending.discard(task)
+            if not task.cancelled():
+                exc = task.exception()
+                if exc is not None:
+                    log.info(f"serve: dispatch error: {exc!r}")
+
+        try:
+            while self.running:
+                try:
+                    # Each message dispatches as its own task: a handler
+                    # blocked in wait_for (a conversation, a slow API
+                    # call) must not stall every later message in the
+                    # batch or the poll loop itself. dispatch() keeps
+                    # its per-message sequential contract for direct
+                    # callers; only the loop fans out.
+                    for message in watcher.poll_all():
+                        task = asyncio.ensure_future(self.dispatch(message))
+                        pending.add(task)
+                        task.add_done_callback(_dispatch_done)
+                    self._last_poll_at = self._now()
+                except Exception as e:
+                    log.info(f"serve: poll error: {e!r}")
+                await self.emit("on_tick", self)
+                await self._sleep(self.config.poll_seconds)
+        finally:
+            # Shutdown drains in-flight dispatches (T3.4 hygiene): a
+            # handler still waiting on an event is cancelled, never
+            # left running past the loop that owns it.
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
 
     async def _rescan_loop(self) -> None:
         while self.running:
