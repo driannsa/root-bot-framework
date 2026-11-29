@@ -178,6 +178,7 @@ def test_voice_session_protocol_shape():
     class Mini:
         def __init__(self):
             self.connected = False
+            self.dropped = False
 
         async def connect(self):
             self.connected = True
