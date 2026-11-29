@@ -103,6 +103,68 @@ def test_examples_use_only_public_api():
     assert not problems, "\n".join(problems)
 
 
+# Framework-private reaches from the examples that are documented
+# exceptions, keyed by (attribute, receiver source) with the reason
+# each is tolerated. Anything NOT listed here fails the test below:
+# an example must use the public API, the plugin context, or a
+# framework test double, never an underscore attribute on a
+# framework object (the old MusicPlugin.player setter, which built
+# a VoiceConnection out of ctx._bot, is the cautionary tale; it was
+# replaced by the injected FakeVoiceBackend + preset_voice()).
+PRIVATE_ACCESS_EXCEPTIONS = {
+    ("_voice_members", "self._bot"): (
+        "the _BotDirectory discovery exception: the plugin context "
+        "has no discovery surface yet; pre-release item 3 removes it"
+    ),
+    ("_player", "self._conn"): (
+        "MusicPlugin.player reads the connection's player for the "
+        "dashboard's paused flag and played-seconds, which the "
+        "facade's plain-values surface does not expose; read-only, "
+        "and there is no setter (connections come from ctx.voice "
+        "or the injected backend)"
+    ),
+    ("_load_plugin_sync", "bot"): (
+        "ServeBot composition: the plugin is assembled before an "
+        "event loop exists and the framework has no public "
+        "synchronous plugin loader"
+    ),
+}
+
+# Names that, in the examples, always hold framework objects.
+_FRAMEWORK_RECEIVERS = {"bot", "ctx", "conn", "watcher", "api"}
+
+
+def test_examples_do_not_touch_framework_privates():
+    problems = []
+    for path in sorted((REPO_ROOT / "examples").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Attribute):
+                continue
+            attr = node.attr
+            if not (attr.startswith("_") and not attr.startswith("__")):
+                continue
+            receiver = node.value
+            # The sin is reaching THROUGH an object into a private
+            # (self._ctx._bot, self._conn._player) or into a known
+            # framework handle (bot._load_plugin_sync). First-order
+            # self._x is the example's own private and is fine.
+            chained = isinstance(receiver, ast.Attribute)
+            named = (
+                isinstance(receiver, ast.Name)
+                and receiver.id in _FRAMEWORK_RECEIVERS
+            )
+            if not (chained or named):
+                continue
+            if (attr, ast.unparse(receiver)) in PRIVATE_ACCESS_EXCEPTIONS:
+                continue
+            problems.append(
+                f"{path}:{node.lineno} touches framework private "
+                f"{attr} on {ast.unparse(receiver)}"
+            )
+    assert not problems, "\n".join(problems)
+
+
 def test_bot_core_does_not_import_wire():
     tree = ast.parse(
         (REPO_ROOT / "rootbot" / "core" / "bot.py").read_text(encoding="utf-8")
