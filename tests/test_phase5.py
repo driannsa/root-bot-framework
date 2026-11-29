@@ -124,6 +124,8 @@ from rootbot.errors import (
     NetworkError,
     ProtocolError,
     RateLimitError,
+    VoiceJoinError,
+    VoicePlaybackError,
 )
 from rootbot.music import Lavalink
 from rootbot.voice import Player
@@ -640,7 +642,10 @@ def test_ensure_voice_session_create_failure_leaves_no_player():
     bot = make_serve_bot(api)
 
     async def scenario():
-        with pytest.raises(RuntimeError, match="SessionCreate failed"):
+        # Through the voice facade, a join failure is the typed
+        # VoiceJoinError (the transport error chained as its
+        # cause), never a bare RuntimeError.
+        with pytest.raises(VoiceJoinError, match="SessionCreate failed"):
             await bot.ensure_voice()
 
     asyncio.run(scenario())
@@ -668,7 +673,7 @@ def test_ensure_voice_connect_failure_cleans_up():
     try:
 
         async def scenario():
-            with pytest.raises(RuntimeError, match="room connect failed"):
+            with pytest.raises(VoiceJoinError, match="room connect failed"):
                 await bot.ensure_voice()
 
         asyncio.run(scenario())
@@ -727,7 +732,11 @@ def test_stream_failure_mid_track_cleans_up():
 
         async def scenario():
             task = asyncio.ensure_future(bot.playback_loop())
-            with pytest.raises(RuntimeError, match="stream died"):
+            # The connection reports the dead stream as
+            # FinishReason.FAILED; the loop surfaces it as the
+            # typed VoicePlaybackError, as join/playback failures
+            # never escape the facade as bare RuntimeErrors.
+            with pytest.raises(VoicePlaybackError, match="playback failed"):
                 await task
 
         asyncio.run(scenario())

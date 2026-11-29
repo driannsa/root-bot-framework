@@ -42,18 +42,28 @@ jobs:
         # The summary write makes failures readable on the public run
         # page: job logs need repo admin, the step summary does not.
         # fail_under enforcement is untouched (pytest still exits
-        # non-zero and so does this step).
+        # non-zero and so does this step). The pytest-randomly seed is
+        # chosen by the step and printed into the summary (the -q in
+        # addopts suppresses pytest-randomly's own header line), so a
+        # flaky failure can be replayed with --randomly-seed=<seed>;
+        # each FAILED line also becomes a ::error annotation.
         run: |
           set +e
-          pytest -ra --cov=rootbot --cov-report=term-missing 2>&1 | tee /tmp/pytest-output.txt
+          seed=$(( ${{ github.run_id }} * 1000 + ${{ github.run_attempt }} * 10 + ${{ strategy.job-index }} ))
+          pytest -ra --cov=rootbot --cov-report=term-missing --randomly-seed=$seed 2>&1 | tee /tmp/pytest-output.txt
           status=${PIPESTATUS[0]}
           {
             echo "## Tests with coverage (Python ${{ matrix.python-version }})"
+            echo ""
+            echo "pytest-randomly seed: $seed (replay: pytest --randomly-seed=$seed)"
             echo ""
             echo '```text'
             tail -n 80 /tmp/pytest-output.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          grep "^FAILED " /tmp/pytest-output.txt | sed 's/%/%25/g; s/\r/%0D/g' | while IFS= read -r line; do
+            echo "::error title=Test failure::$line"
+          done
           exit "$status"
   audit:
     runs-on: ubuntu-latest

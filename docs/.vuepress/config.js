@@ -132,6 +132,7 @@ export default defineUserConfig({
           items: [
             { text: 'Getting Started', link: '/guide/' },
             { text: 'Write Your Own Bot', link: '/guide/write-your-own-bot' },
+            { text: 'Plugins', link: '/guide/plugins' },
             { text: 'Token Capture', link: '/guide/token-capture' },
             { text: 'Lavalink', link: '/guide/lavalink' },
             { text: 'Configuration', link: '/guide/configuration' },

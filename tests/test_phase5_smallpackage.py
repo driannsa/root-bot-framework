@@ -481,20 +481,63 @@ class ManualPlayer(FakePlayer):
     stop_current only records. Used to land both !skip commands
     while the same track is still current, deterministically: the
     commands' ordering, not process teardown timing, is what the
-    double-skip test pins."""
+    double-skip test pins.
+
+    Synchronization is event-based: each play_process call appends
+    a release event to ``blocks`` and a start event to ``started``;
+    tests await :meth:`wait_started` instead of polling. (Blocker 1:
+    the old yield-counted poll could exhaust its budget while the
+    playback loop was still waiting on an executor-thread announce,
+    even though playback was healthy — the wait must be measured in
+    events and real time, not loop yields.)
+    """
 
     def __init__(self):
         super().__init__()
         self.blocks = []
+        self.started = []
         self.stop_calls = 0
+        self._appended = asyncio.Event()
 
     async def play_process(self, proc):
         self.proc = proc
         self.played.append(proc)
-        event = asyncio.Event()
-        self.blocks.append(event)
-        await event.wait()
+        block = asyncio.Event()
+        start = asyncio.Event()
+        self.blocks.append(block)
+        self.started.append(start)
+        appended, self._appended = self._appended, asyncio.Event()
+        appended.set()
+        start.set()
+        await block.wait()
         self.last_elapsed = 0.0
+
+    async def wait_started(self, index, timeout_s=10.0):
+        """Wait until play_process call ``index`` (0-based) begins.
+
+        Event-based: sleeps on the append signal, never polls. The
+        timeout is a hang guard in real seconds — the work being
+        awaited is wall-clock work (announces, executor sends), so
+        its latency is real time, not loop yields. On expiry the
+        error names the wait and the player state, instead of
+        surfacing as a bare ``assert False``.
+        """
+
+        async def _wait():
+            while len(self.started) <= index:
+                appended = self._appended
+                if len(self.started) > index:
+                    break
+                await appended.wait()
+            await self.started[index].wait()
+
+        try:
+            await asyncio.wait_for(_wait(), timeout_s)
+        except TimeoutError:
+            raise AssertionError(
+                f"track {index} never started: played={self.played!r} "
+                f"blocks={len(self.blocks)} stop_calls={self.stop_calls}"
+            ) from None
 
     def stop_current(self):
         self.stop_calls += 1
@@ -515,7 +558,99 @@ async def _cancel_playback(bot):
         await asyncio.gather(bot.play_task, return_exceptions=True)
 
 
+def _skip_state(bot, player):
+    """One-line state dump for assert messages in the skip tests."""
+    current = bot.current["title"] if bot.current else None
+    queue = [item["title"] for item in bot.queue]
+    return (
+        f"current={current!r} queue={queue!r} "
+        f"stop_calls={player.stop_calls} blocks={len(player.blocks)} "
+        f"played={player.played!r} live_processes={live_processes()!r}"
+    )
+
+
+async def _skip_twice_scenario():
+    """Two !skip commands land while track A is current; playback
+    must advance exactly one track. Shared by the single-run test,
+    the repeat-stability regression and (in gated form) the
+    slow-announce regression."""
+    bot = make_serve_bot()
+    bot.schedule_idle_leave = lambda: None
+    bot.api.presence[(CA, VA)] = [USER_A]
+    player = ManualPlayer()
+    player.connected = True
+    bot.player = player
+    bot.voice_container = VA
+    bot.voice_community = CA
+    items = [
+        bot.make_item(serve_track(vid, title), MSG)
+        for vid, title in (("vA", "Song A"), ("vB", "Song B"), ("vC", "Song C"))
+    ]
+    bot.queue = list(items)
+    bot.play_task = asyncio.ensure_future(bot.playback_loop())
+    try:
+        # Track A is current, parked inside play_process.
+        await player.wait_started(0)
+        assert bot.current is items[0], (
+            f"expected Song A current once its play starts: {_skip_state(bot, player)}"
+        )
+        # Two !skip commands land while A is still the current
+        # track (the poll loop dispatches them as separate tasks).
+        await asyncio.gather(
+            bot.handle(_serve_msg("!skip", "s1")),
+            bot.handle(_serve_msg("!skip", "s2")),
+        )
+        assert player.stop_calls == 2, (
+            f"expected both skips to reach the player: {_skip_state(bot, player)}"
+        )
+        # A's process ends now: the loop consumes `interrupted`
+        # once and advances exactly one track — B is not also
+        # consumed by the second skip.
+        player.blocks[0].set()
+        await player.wait_started(1)
+        assert bot.current is items[1], (
+            f"expected Song B current after exactly one advance: "
+            f"{_skip_state(bot, player)}"
+        )
+        assert bot.queue == [items[2]], (
+            f"expected only Song C left in the queue: {_skip_state(bot, player)}"
+        )
+        assert live_processes() == [], (
+            f"expected no live processes: {_skip_state(bot, player)}"
+        )
+    finally:
+        await _cancel_playback(bot)
+
+
 def test_skip_twice_in_succession_advances_once():
+    asyncio.run(_skip_twice_scenario())
+
+
+def test_skip_twice_scenario_repeats_cleanly():
+    """Blocker 1 regression (stability): the failure was
+    intermittent — a few percent of runs, only under coverage or
+    load — so one green run proves little. Fifty consecutive runs
+    of the scenario under the event-based waits pin the fix."""
+    for _ in range(50):
+        asyncio.run(_skip_twice_scenario())
+
+
+def test_skip_twice_with_slow_announce_advances_once():
+    """Blocker 1 regression (deterministic): Song B's now-playing
+    announce is held at the plugin's async say() boundary. The
+    playback loop must wait inside that announce — B already
+    current, not yet started — and once the announce lands it must
+    advance exactly once. This is the production behaviour the old
+    yield-counted wait could not observe within its budget.
+
+    The gate sits on MusicPlugin.say, an async boundary, and not
+    on the watcher: Bot.say calls watcher.send inline on the loop
+    thread, so a blocking watcher gate would freeze the whole loop
+    instead of holding one announce in flight (that is how this
+    test failed when it was first transplanted onto the plugin
+    architecture: the gate's 30 s block starved the very wait that
+    was supposed to observe it)."""
+
     async def scenario():
         bot = make_serve_bot()
         bot.schedule_idle_leave = lambda: None
@@ -525,6 +660,20 @@ def test_skip_twice_in_succession_advances_once():
         bot.player = player
         bot.voice_container = VA
         bot.voice_community = CA
+        # Hold the first say() that announces Song B. The announce
+        # text is the track's np card, which carries its title.
+        plugin = bot.plugin
+        real_say = plugin.say
+        announce_entered = asyncio.Event()
+        announce_release = asyncio.Event()
+
+        async def gated_say(container_id, text):
+            if "Song B" in text and not announce_entered.is_set():
+                announce_entered.set()
+                await announce_release.wait()
+            return await real_say(container_id, text)
+
+        plugin.say = gated_say
         items = [
             bot.make_item(serve_track(vid, title), MSG)
             for vid, title in (("vA", "Song A"), ("vB", "Song B"), ("vC", "Song C"))
@@ -532,27 +681,46 @@ def test_skip_twice_in_succession_advances_once():
         bot.queue = list(items)
         bot.play_task = asyncio.ensure_future(bot.playback_loop())
         try:
-            # Track A is current, parked inside play_process.
-            assert await _until(
-                lambda: bot.current is items[0] and len(player.blocks) == 1
-            )
-            # Two !skip commands land while A is still the current
-            # track (the poll loop dispatches them as separate tasks).
+            await player.wait_started(0)
             await asyncio.gather(
                 bot.handle(_serve_msg("!skip", "s1")),
                 bot.handle(_serve_msg("!skip", "s2")),
             )
-            assert player.stop_calls == 2
-            # A's process ends now: the loop consumes `interrupted`
-            # once and advances exactly one track — B is not also
-            # consumed by the second skip.
-            player.blocks[0].set()
-            assert await _until(
-                lambda: bot.current is items[1] and len(player.blocks) == 2
+            assert player.stop_calls == 2, (
+                f"expected both skips to reach the player: {_skip_state(bot, player)}"
             )
-            assert bot.queue == [items[2]]
-            assert live_processes() == []
+            player.blocks[0].set()
+            try:
+                await asyncio.wait_for(announce_entered.wait(), timeout=10)
+            except TimeoutError:
+                raise AssertionError(
+                    "Song B's announce never reached the say gate: "
+                    f"{_skip_state(bot, player)}"
+                ) from None
+            # The announce is still in flight: the advance already
+            # happened (B is current) but B cannot have started.
+            assert bot.current is items[1], (
+                f"expected Song B current while its announce is held: "
+                f"{_skip_state(bot, player)}"
+            )
+            assert len(player.blocks) == 1, (
+                f"expected Song B not started while its announce is held: "
+                f"{_skip_state(bot, player)}"
+            )
+            announce_release.set()
+            await player.wait_started(1)
+            assert bot.current is items[1], (
+                f"expected Song B current after the announce lands: "
+                f"{_skip_state(bot, player)}"
+            )
+            assert bot.queue == [items[2]], (
+                f"expected only Song C left in the queue: {_skip_state(bot, player)}"
+            )
+            assert live_processes() == [], (
+                f"expected no live processes: {_skip_state(bot, player)}"
+            )
         finally:
+            announce_release.set()
             await _cancel_playback(bot)
 
     asyncio.run(scenario())

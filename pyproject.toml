@@ -10,7 +10,11 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "driannsa" }]
-dependencies = []
+# packaging is the one runtime dependency (owner decision, Phase 6
+# contract v2): plugin requires_framework specifiers are PEP 440,
+# evaluated by the reference implementation instead of a hand-rolled
+# range parser.
+dependencies = ["packaging>=23"]
 
 [project.optional-dependencies]
 voice = ["livekit==1.3.0"]

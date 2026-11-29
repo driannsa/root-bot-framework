@@ -5,15 +5,21 @@ __all__ = [
     "ConversionError",
     "NetworkError",
     "NotFoundError",
+    "PluginConflictError",
     "PluginDependencyError",
     "PluginError",
     "PluginNotLoadedError",
+    "PluginSetupError",
+    "PluginTimeoutError",
     "PluginVersionError",
     "ProtocolError",
     "RateLimitError",
     "RootBotError",
     "TokenMissingError",
     "TooManyWaitersError",
+    "VoiceBusyError",
+    "VoiceJoinError",
+    "VoicePlaybackError",
     "WaitTimeoutError",
 ]
 
@@ -110,16 +116,69 @@ class PluginError(RootBotError):
 
 
 class PluginDependencyError(PluginError):
-    """A plugin's declared dependencies are missing or cyclic."""
+    """A plugin's declared dependencies are missing or cyclic, or an
+    unload/reload was refused because loaded plugins depend on it."""
 
 
 class PluginVersionError(PluginError):
     """A plugin's framework version range excludes this framework,
-    or a version string or range is malformed."""
+    a version specifier is malformed, or the plugin's declared
+    ``api_version`` does not match ``PLUGIN_API_VERSION``."""
 
 
 class PluginNotLoadedError(PluginError):
-    """An unload or reload named a plugin that is not loaded."""
+    """An unload or reload named a plugin that is not loaded, or a
+    reload named a plugin that is not in the configured plugin list."""
+
+
+class PluginSetupError(PluginError):
+    """A plugin's ``setup`` or ``teardown`` raised, has the wrong
+    shape (not an async function taking the plugin context), or the
+    plugin failed load-time validation: bad attribute types, a name
+    that is not a slug, or a name that is already taken."""
+
+
+class PluginConflictError(PluginError):
+    """A plugin tried to register a command name or alias that is
+    already taken by the bot, by another plugin, or reserved for a
+    framework command (``status``, ``shutdown``, ``reload``)."""
+
+
+class PluginTimeoutError(PluginError):
+    """A plugin's ``setup`` or ``teardown`` did not finish within
+    the configured timeout (``BotConfig.plugin_setup_timeout`` /
+    ``BotConfig.plugin_teardown_timeout``)."""
+
+
+class VoiceJoinError(PluginError):
+    """A plugin's voice join failed (Std §4, plugin voice facade).
+
+    Raised by ``VoiceFacade.join`` when the session cannot be
+    created or the player cannot connect, and when the joining
+    plugin is disabled in the target community. The underlying
+    transport error is chained as the cause; no bare RuntimeError
+    escapes a join.
+    """
+
+
+class VoiceBusyError(VoiceJoinError):
+    """The community's one voice connection is already taken.
+
+    A community has exactly one voice connection across ALL
+    plugins (Std §4): a join by another plugin, or by the owning
+    plugin naming a different channel, is refused with this error
+    so "busy" is distinguishable from an ordinary join failure.
+    """
+
+
+class VoicePlaybackError(PluginError):
+    """Playback through a plugin voice connection failed.
+
+    Raised when starting or seeking playback fails (the transport
+    error is chained as the cause), and by ``seek`` when nothing
+    is playing. A failure of a track already playing is reported
+    through ``wait_finished`` as ``FinishReason.FAILED`` instead.
+    """
 
 
 class ConfigError(RootBotError):
