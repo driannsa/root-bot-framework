@@ -1569,6 +1569,256 @@ def test_config_plugin_dict_entry_validation():
         BotConfig(plugins=[{"module": "not a module"}]).validate()
 
 
+# --- Purge scope: the configured module, not its package -------------------
+# Owner fix (PR review, 2026-11-29): the purge set is the plugin's
+# configured module itself plus declared purge_modules, NOT the
+# shared top-level package; and a load whose purge set overlaps a
+# loaded plugin's is refused with PluginConflictError.
+
+_MYPLUGINS_DICE_IMPL = """
+import myplugins.dice.state as dice_state
+import myplugins.state as shared_state
+
+
+class _Plugin:
+    name = "dice"
+    version = "1.0.0"
+    api_version = 1
+    requires_framework = ">=0.2,<0.4"
+    dependencies = ()
+
+    async def setup(self, ctx):
+        dice_state.count += 1
+        shared_state.count += 1
+
+        @ctx.command("dicecount")
+        async def _count(c):
+            await c.reply(f"dice {dice_state.count} shared {shared_state.count}")
+
+    async def teardown(self, ctx):
+        pass
+
+
+PLUGIN = _Plugin()
+"""
+
+_MYPLUGINS_COIN_IMPL = """
+import myplugins.coin.state as coin_state
+
+
+class _Plugin:
+    name = "coin"
+    version = "1.0.0"
+    api_version = 1
+    requires_framework = ">=0.2,<0.4"
+    dependencies = ()
+
+    async def setup(self, ctx):
+        coin_state.count += 1
+
+        @ctx.command("coincount")
+        async def _count(c):
+            await c.reply(f"coin {coin_state.count}")
+
+    async def teardown(self, ctx):
+        pass
+
+
+PLUGIN = _Plugin()
+"""
+
+_MYPLUGINS_HELPERS_IMPL = """
+class _Plugin:
+    name = "helpersplug"
+    version = "1.0.0"
+    api_version = 1
+    requires_framework = ">=0.2,<0.4"
+    dependencies = ()
+
+    async def setup(self, ctx):
+        @ctx.command("helperscmd")
+        async def _cmd(c):
+            await c.reply("helpers ok")
+
+    async def teardown(self, ctx):
+        pass
+
+
+PLUGIN = _Plugin()
+"""
+
+
+def _write_myplugins_tree(tmp_path):
+    pkg = tmp_path / "myplugins"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "state.py").write_text("count = 0\n", encoding="utf-8")
+    for sub, impl in (
+        ("dice", _MYPLUGINS_DICE_IMPL),
+        ("coin", _MYPLUGINS_COIN_IMPL),
+    ):
+        subpkg = pkg / sub
+        subpkg.mkdir()
+        (subpkg / "__init__.py").write_text(
+            f"from myplugins.{sub}.impl import PLUGIN\n", encoding="utf-8"
+        )
+        (subpkg / "state.py").write_text("count = 0\n", encoding="utf-8")
+        (subpkg / "impl.py").write_text(impl, encoding="utf-8")
+    (pkg / "dice" / "helpers.py").write_text(
+        _MYPLUGINS_HELPERS_IMPL, encoding="utf-8"
+    )
+
+
+def _drop_modules(*roots):
+    """Forget imported modules under the given roots, so each test
+    imports its own tmp_path tree fresh (module state is per-import
+    and tests share one process)."""
+    for key in [
+        key
+        for key in sys.modules
+        if any(key == root or key.startswith(root + ".") for root in roots)
+    ]:
+        del sys.modules[key]
+
+
+def test_plugins_sharing_a_package_load_and_reload_independently(
+    tmp_path, monkeypatch
+):
+    monkeypatch.syspath_prepend(str(tmp_path))
+    _write_myplugins_tree(tmp_path)
+    _drop_modules("myplugins")
+
+    async def scenario():
+        bot, _api = wired_bot(plugins=["myplugins.dice", "myplugins.coin"])
+        await bot.load_config_plugins()
+        # Disjoint subtrees of one shared package load together fine.
+        assert bot.plugin_info("dice").state is PluginState.LOADED
+        assert bot.plugin_info("coin").state is PluginState.LOADED
+        assert await bot.dispatch(msg("!dicecount", mid="a"))
+        assert replies(bot)[-1] == "dice 1 shared 1"
+        assert await bot.dispatch(msg("!coincount", mid="b"))
+        assert replies(bot)[-1] == "coin 1"
+        old_pkg = sys.modules["myplugins"]
+        old_shared_state = sys.modules["myplugins.state"]
+        old_coin_state = sys.modules["myplugins.coin.state"]
+        old_dice_state = sys.modules["myplugins.dice.state"]
+        await bot.reload_plugin("dice")
+        # The purge set is the configured module, not its package:
+        # only dice's own tree was purged and re-imported. The
+        # shared package itself and the sibling plugin under it
+        # kept their module objects and their state.
+        assert sys.modules["myplugins.dice.state"] is not old_dice_state
+        assert sys.modules["myplugins"] is old_pkg
+        assert sys.modules["myplugins.state"] is old_shared_state
+        assert sys.modules["myplugins.coin.state"] is old_coin_state
+        assert await bot.dispatch(msg("!dicecount", mid="c"))
+        assert replies(bot)[-1] == "dice 1 shared 2"
+        assert await bot.dispatch(msg("!coincount", mid="d"))
+        assert replies(bot)[-1] == "coin 1"
+
+    asyncio.run(scenario())
+
+
+def test_load_refused_when_declared_purge_overlaps_loaded_plugin(
+    tmp_path, monkeypatch
+):
+    monkeypatch.syspath_prepend(str(tmp_path))
+    _write_myplugins_tree(tmp_path)
+    _write_package(tmp_path, "otherpkg", _BASIC_IMPL.format(name="otherplug"))
+    _drop_modules("myplugins", "otherpkg")
+
+    async def scenario():
+        bot, _api = wired_bot(
+            plugins=[
+                "myplugins.dice",
+                {"module": "otherpkg", "purge_modules": ["myplugins"]},
+            ]
+        )
+        await bot.load_config_plugins()
+        # Declaring a purge of the shared package would let a
+        # reload of otherplug purge dice's modules: refused.
+        assert bot.plugin_info("dice").state is PluginState.LOADED
+        info = bot.plugin_info("otherplug")
+        assert info is not None and info.state is PluginState.FAILED
+        assert "dice" in info.error and "myplugins" in info.error
+        # The refused load registered nothing; dice still works.
+        assert not await bot.dispatch(msg("!otherplugcmd", mid="a"))
+        assert await bot.dispatch(msg("!dicecount", mid="b"))
+        assert replies(bot)[-1] == "dice 1 shared 1"
+
+    asyncio.run(scenario())
+
+
+def test_load_refused_for_plugin_under_an_earlier_declared_purge(
+    tmp_path, monkeypatch
+):
+    monkeypatch.syspath_prepend(str(tmp_path))
+    _write_myplugins_tree(tmp_path)
+    _write_package(tmp_path, "otherpkg", _BASIC_IMPL.format(name="otherplug"))
+    _drop_modules("myplugins", "otherpkg")
+
+    async def scenario():
+        bot, _api = wired_bot(
+            plugins=[
+                {"module": "otherpkg", "purge_modules": ["myplugins"]},
+                "myplugins.dice",
+            ]
+        )
+        await bot.load_config_plugins()
+        # otherplug loaded first; dice's own purge root sits under
+        # otherplug's declared purge root, so dice is refused.
+        assert bot.plugin_info("otherplug").state is PluginState.LOADED
+        info = bot.plugin_info("dice")
+        assert info is not None and info.state is PluginState.FAILED
+        assert "otherplug" in info.error and "myplugins" in info.error
+
+    asyncio.run(scenario())
+
+
+def test_load_refused_for_module_inside_loaded_plugins_purge_set(
+    tmp_path, monkeypatch
+):
+    monkeypatch.syspath_prepend(str(tmp_path))
+    _write_myplugins_tree(tmp_path)
+    _drop_modules("myplugins")
+
+    async def scenario():
+        bot, _api = wired_bot(
+            plugins=["myplugins.dice", "myplugins.dice.helpers"]
+        )
+        await bot.load_config_plugins()
+        # helpers lives under dice's purge root: loading it would
+        # put its modules inside dice's reload purge set. Refused.
+        assert bot.plugin_info("dice").state is PluginState.LOADED
+        info = bot.plugin_info("helpersplug")
+        assert info is not None and info.state is PluginState.FAILED
+        assert "dice" in info.error and "myplugins.dice" in info.error
+        assert not await bot.dispatch(msg("!helperscmd", mid="a"))
+        assert await bot.dispatch(msg("!dicecount", mid="b"))
+        assert replies(bot)[-1] == "dice 1 shared 1"
+
+    asyncio.run(scenario())
+
+
+def test_prepare_plugin_refuses_overlapping_purge_roots(tmp_path, monkeypatch):
+    # The refusal lives in the shared prepare path, so it applies
+    # wherever a purge set is known, not only in config loading.
+    monkeypatch.syspath_prepend(str(tmp_path))
+    _write_myplugins_tree(tmp_path)
+    _drop_modules("myplugins")
+
+    async def scenario():
+        bot, _api = wired_bot(plugins=["myplugins.dice"])
+        await bot.load_config_plugins()
+        assert bot.plugin_info("dice").state is PluginState.LOADED
+        with pytest.raises(PluginConflictError, match="dice"):
+            bot._prepare_plugin(SimplePlugin("lateplug"), "myplugins.dice.helpers")
+        info = bot.plugin_info("lateplug")
+        assert info is not None and info.state is PluginState.FAILED
+
+    asyncio.run(scenario())
+
+
 # --- Spawn hygiene (item 2) -------------------------------------------------
 
 

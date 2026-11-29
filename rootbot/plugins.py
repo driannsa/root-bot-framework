@@ -487,8 +487,9 @@ class _PluginRecord:
     version: str
     module: str | None = None
     configured: bool = False
-    # Extra top-level modules a reload of this plugin purges from
-    # sys.modules, declared by its config entry ("purge_modules").
+    # Extra modules a reload of this plugin purges from
+    # sys.modules, declared by its config entry ("purge_modules");
+    # each is a purge root covering itself and its submodules.
     # Empty for object-loaded plugins and plain string entries.
     purge_modules: tuple[str, ...] = ()
     state: PluginState = PluginState.LOADING

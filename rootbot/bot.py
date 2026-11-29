@@ -805,7 +805,9 @@ class Bot:
         is present, an int, and equal to PLUGIN_API_VERSION;
         ``requires_framework`` is present and a PEP 440 specifier
         this framework satisfies; ``dependencies`` is a tuple or
-        list of strings, each already loaded; ``setup`` and
+        list of strings, each already loaded; the plugin's purge
+        set (its configured module plus declared ``purge_modules``)
+        does not overlap a loaded plugin's purge set; ``setup`` and
         ``teardown`` are async functions. Once the name is known,
         every failure leaves a FAILED record behind (visible via
         plugins_info, with the error) before raising, so a rejected
@@ -890,6 +892,7 @@ class Bot:
                 raise PluginDependencyError(
                     f"plugin {name!r} depends on {missing}, which must be loaded first"
                 )
+            self._check_purge_overlap(name, module, purge_modules)
             for hook_name in ("setup", "teardown"):
                 fn = getattr(plugin, hook_name, None)
                 if not callable(fn) or not inspect.iscoroutinefunction(fn):
@@ -1170,6 +1173,63 @@ class Bot:
             await self._unload_plugin_locked(name)
 
     @staticmethod
+    def _purge_roots(
+        module: str | None, purge_modules: Iterable[str]
+    ) -> set[str]:
+        """The purge roots one plugin owns: its configured module
+        (nothing for an object-loaded plugin) plus each module its
+        config entry declared in ``purge_modules``. A root covers
+        itself and every submodule under it."""
+        roots = set(purge_modules)
+        if module is not None:
+            roots.add(module)
+        return roots
+
+    @staticmethod
+    def _module_roots_overlap(first: str, second: str) -> bool:
+        """True when one purge root equals, contains or sits inside
+        the other (package-boundary matching, as in the purge
+        itself: ``music`` overlaps ``music`` and ``music.live``,
+        never ``musicbox``)."""
+        return (
+            first == second
+            or first.startswith(second + ".")
+            or second.startswith(first + ".")
+        )
+
+    def _check_purge_overlap(
+        self, name: str, module: str | None, purge_modules: Iterable[str]
+    ) -> None:
+        """Refuse a load whose purge set overlaps a loaded plugin's.
+
+        Reloading either plugin would purge modules out from under
+        the other, so the two may not be loaded together
+        (ADR-009). Checked wherever a purge set is known, which is
+        every load path that goes through :meth:`_prepare_plugin`;
+        earlier plugins from the same config load are already
+        loaded by the time the next one is prepared, so batch loads
+        are covered too. Object-loaded plugins own no purge roots
+        and can never conflict here.
+        """
+        candidate = self._purge_roots(module, purge_modules)
+        if not candidate:
+            return
+        for other in self._plugins.values():
+            if other.name == name or other.state is not PluginState.LOADED:
+                continue
+            other_roots = self._purge_roots(other.module, other.purge_modules)
+            for root in sorted(candidate):
+                for other_root in sorted(other_roots):
+                    if self._module_roots_overlap(root, other_root):
+                        raise PluginConflictError(
+                            f"plugin {name!r} cannot load: its reload "
+                            f"purge set overlaps plugin {other.name!r} "
+                            f"(purge root {root!r} overlaps "
+                            f"{other_root!r}); reloading one would "
+                            f"purge the other's modules"
+                        )
+
+    @staticmethod
     def _purge_plugin_modules(
         module_path: str, extra_modules: Iterable[str] = ()
     ) -> None:
@@ -1177,32 +1237,49 @@ class Bot:
 
         The purge set is defined exactly (ADR-009):
 
-        - the plugin's **root package**: the top-level package of
-          its configured module (``myplugins`` for a plugin loaded
-          from ``myplugins.dice``), meaning that package itself and
-          every submodule under it. Plugins that share a top-level
-          package share this purge root: reloading one re-imports
-          the shared tree (already-imported objects elsewhere are
-          unaffected, as with any reload);
+        - the plugin's **configured module** itself
+          (``myplugins.dice`` for a plugin loaded from
+          ``myplugins.dice``) and every submodule under it. The
+          package the module lives in is NOT purged: the shared
+          ``myplugins`` package, and sibling plugins under it such
+          as ``myplugins.coin``, keep their code and state when
+          ``myplugins.dice`` reloads;
         - plus every module the plugin's config entry declared in
-          ``purge_modules`` (the sibling-helper case: a top-level
-          module the plugin's package imports but does not own),
-          each with its own submodules.
+          ``purge_modules`` (the sibling-helper case: a module the
+          plugin imports but does not own), each with its own
+          submodules.
 
         Matching is on package boundaries only: a root matches a
         sys.modules key exactly or as a ``root + "."`` prefix, so
         purging ``music`` can never remove ``musicbox``. Nothing
         else is ever purged: framework modules and shared libraries
         the entry did not declare keep their state.
+
+        One mechanical step matters: a package that survives the
+        purge (the shared ``myplugins``) still holds the purged
+        submodule as an attribute, and ``import myplugins.dice.state
+        as state`` binds through the parent's attributes, so the
+        fresh import would be handed the OLD submodule object even
+        though ``sys.modules`` holds a new one. The stale attribute
+        is therefore dropped from every surviving parent as part of
+        the purge.
         """
-        roots = {module_path.partition(".")[0], *extra_modules}
+        roots = {module_path, *extra_modules}
         doomed = [
             key
             for key in sys.modules
             if any(key == root or key.startswith(root + ".") for root in roots)
         ]
+        purged = {key: sys.modules[key] for key in doomed}
         for key in doomed:
             del sys.modules[key]
+        for key, module_obj in purged.items():
+            parent_name, _, leaf = key.rpartition(".")
+            if not parent_name:
+                continue
+            parent = sys.modules.get(parent_name)
+            if parent is not None and getattr(parent, leaf, None) is module_obj:
+                delattr(parent, leaf)
         importlib.invalidate_caches()
 
     def _failed_reload_record(
@@ -1264,11 +1341,13 @@ class Bot:
         either; unload the dependents first.
 
         Before re-importing, the plugin's purge set is dropped
-        from ``sys.modules``: its root package (the top-level
-        package of its configured module, with every submodule)
-        plus any extra modules its config entry declared in
-        ``purge_modules``, so the fresh import re-executes those
-        trees from disk. Modules outside the purge set are NOT
+        from ``sys.modules``: its configured module itself, with
+        every submodule under it, plus any extra modules its
+        config entry declared in ``purge_modules``, so the fresh
+        import re-executes those trees from disk. The package the
+        module lives in is not in the set, so sibling plugins
+        sharing that package are untouched. Modules outside the
+        purge set are NOT
         reloaded: framework modules and undeclared shared libraries
         keep their state, and code that imported names from the
         plugin earlier keeps the objects it already has (ADR-009
@@ -1404,8 +1483,8 @@ class Bot:
         Entries are dotted module paths (the module defines
         ``PLUGIN`` or ``Plugin``), plugin objects, or dicts of the
         form ``{"module": path, "purge_modules": [names]}``
-        declaring extra top-level modules a reload of that plugin
-        purges (see :meth:`_purge_plugin_modules` for the exact
+        declaring extra modules a reload of that plugin purges
+        (see :meth:`_purge_plugin_modules` for the exact
         purge scope). Entries load in dependency order. Every name
         seen here joins the configured plugin list, which is the
         only set of names :meth:`reload_plugin` will resolve.

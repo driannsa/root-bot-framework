@@ -69,8 +69,9 @@ class BotConfig:
     # Plugins to load at startup (Std §4): dotted module paths
     # (strings), plugin objects, or dicts of the form
     # {"module": "myplugins.dice", "purge_modules": ["sibhelper"]}
-    # naming extra top-level modules a reload of that plugin also
-    # purges (see Bot._purge_plugin_modules for the exact scope).
+    # naming extra modules a reload of that plugin also purges,
+    # each with its submodules (see Bot._purge_plugin_modules for
+    # the exact scope).
     # Loaded in dependency order by Bot.load_config_plugins. Empty
     # means no plugins, as before.
     plugins: list[Any] = field(default_factory=list)
@@ -213,8 +214,9 @@ class BotConfig:
         """Validate one dict-form plugin entry (Std §4).
 
         The dict form exists to declare ``purge_modules``: extra
-        top-level modules a reload of this plugin purges from
-        sys.modules. Only the keys "module" and "purge_modules"
+        modules a reload of this plugin purges from sys.modules,
+        each with its submodules. Only the keys "module" and
+        "purge_modules"
         are defined, and every module named must be module-shaped
         (see MODULE_NAME_RE): a purge list that could name anything
         else would let config delete arbitrary sys.modules entries.
