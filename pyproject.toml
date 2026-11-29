@@ -75,6 +75,7 @@ testpaths = ["tests"]
 addopts = "-q --strict-markers --disable-socket --allow-unix-socket"
 markers = [
     "integration: runs a standalone suite in a subprocess to guard its check count",
+    "needs_ffmpeg: test spawns a real ffmpeg binary (auto-skipped when ffmpeg is not on PATH)",
 ]
 
 [tool.coverage.run]

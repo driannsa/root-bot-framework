@@ -286,6 +286,7 @@ def test_player_stop_current_stops_and_reaps_both_processes():
     assert not _pid_alive(pids[1])
 
 
+@pytest.mark.needs_ffmpeg
 def test_player_to_pcm_spawns_owned_ffmpeg():
     player = Player("wss://fake.invalid", "jwt")
     producer = spawn_process(
