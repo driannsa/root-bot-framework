@@ -97,6 +97,13 @@ class BotConfig:
     # bound; it is warned about by name and abandoned. Real time,
     # like the other plugin timeouts.
     plugin_task_cancel_timeout: float = 5.0
+    # The bound on plugin voice operations (Std §4): joining,
+    # starting playback, seeking and leaving through a plugin's
+    # voice connection must complete within this many seconds or
+    # raise PluginTimeoutError. wait_finished is deliberately NOT
+    # bounded by it: a track is as long as it is. Real time, like
+    # the other plugin timeouts.
+    plugin_voice_timeout: float = 15.0
     payload_dir: str | None = None
     owner_id: str | None = None
     auto_help: bool = True
@@ -147,12 +154,15 @@ class BotConfig:
             "plugin_setup_timeout",
             "plugin_teardown_timeout",
             "plugin_task_cancel_timeout",
+            "plugin_voice_timeout",
         ):
             value = getattr(self, key)
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise ConfigError(f"{key} must be a number, got {_type_name(value)}")
         if self.poll_seconds <= 0:
             raise ConfigError("poll_seconds must be positive")
+        if self.plugin_voice_timeout <= 0:
+            raise ConfigError("plugin_voice_timeout must be positive")
         if self.plugin_setup_timeout <= 0:
             raise ConfigError("plugin_setup_timeout must be positive")
         if self.plugin_teardown_timeout <= 0:
@@ -305,6 +315,7 @@ def load_config(env_file: str | None = None, json_file: str | None = None) -> Bo
         "plugin_setup_timeout",
         "plugin_teardown_timeout",
         "plugin_task_cancel_timeout",
+        "plugin_voice_timeout",
         "payload_dir",
         "owner_id",
         "auto_help",
