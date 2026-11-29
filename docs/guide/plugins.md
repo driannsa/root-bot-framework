@@ -15,9 +15,18 @@ it in config.
 
 The plugin contract is **provisional**. It is at
 `PLUGIN_API_VERSION` 1, and it may change before the framework
-reaches 1.0. The versioning rules at the end of this page say what
-kind of change bumps the number and what a plugin author has to do
-when it does.
+reaches 1.0. Known candidates for change before 1.0:
+
+- the PluginContext surface itself, under the versioning rules at
+  the end of this page;
+- a **narrow handler context**: the handler `Context` given to a
+  plugin's command and event handlers may be narrowed so plugin
+  code no longer receives the raw Bot (see the PluginContext
+  section below).
+
+The versioning rules at the end of this page say what kind of
+change bumps the number and what a plugin author has to do when
+it does.
 
 ## Writing a plugin
 
@@ -75,11 +84,14 @@ access to other plugins, and no load, unload or shutdown controls.
 The context is **not a security boundary**. It exists so the
 framework can attribute a plugin's registrations and tasks to it
 and clean them up on unload, and so well-behaved plugins do not
-depend on framework internals. It is not isolation: a plugin's
-command and event handlers receive the framework's regular command
-`Context`, which exposes the Bot, and plugin code runs in the
-bot's process with the bot's permissions regardless. Only load
-plugins you trust, exactly as the trust model above says.
+depend on framework internals. It is not isolation. Setup and
+teardown receive the narrow PluginContext, but a plugin's command
+and event handlers receive the framework's regular handler
+`Context`, which carries a public `bot` attribute: handler code
+can reach the full Bot, and through it the Root adapter, no
+matter what setup was handed. Plugin code also runs in the bot's
+process with the bot's permissions regardless. Only load plugins
+you trust, exactly as the trust model above says.
 
 Everything registered or spawned through the context is attributed
 to the plugin. On unload, the framework removes exactly those
@@ -105,6 +117,13 @@ exception logged through `ctx.logger`.
   Unloading or reloading a plugin that loaded plugins depend on is
   refused with the same error, listing the dependents; unload them
   first.
+- **Purge sets may not overlap.** A load is refused with
+  `PluginConflictError`, naming both plugins and the overlapping
+  module root, when the plugin's reload purge set (its configured
+  module plus any declared `purge_modules`) overlaps a loaded
+  plugin's purge set: reloading either one would purge the other's
+  modules out from under it. The purge scope is defined under
+  Reload below.
 - **Timeouts bound the lifecycle.** Setup must finish within
   `BotConfig.plugin_setup_timeout` (default 30 s) and teardown
   within `BotConfig.plugin_teardown_timeout` (default 10 s), or the
@@ -127,12 +146,13 @@ BotConfig(plugins=["myplugins.dice", "myplugins.modtools"])
 ```
 
 An entry may instead be a dict with a `module` and a
-`purge_modules` list. `purge_modules` names extra top-level
-modules a reload of this plugin also purges from `sys.modules`
-(the reload scope is defined under Reload below). It exists for a
-plugin package that imports a top-level sibling helper module:
-the helper is outside the plugin's own package, so without the
-declaration a reload would keep the helper's old code and state.
+`purge_modules` list. `purge_modules` names extra modules a
+reload of this plugin also purges from `sys.modules`, each with
+its submodules (the reload scope is defined under Reload below).
+It exists for a plugin package that imports a top-level sibling
+helper module: the helper is outside the plugin's own package, so
+without the declaration a reload would keep the helper's old code
+and state.
 
 ```python
 BotConfig(plugins=[{"module": "myplugins.dice",
@@ -157,18 +177,22 @@ reloads a plugin at runtime, under strict rules:
   to re-import. Unload the object and load the new one instead.
 - **Reload is a fresh import of a defined purge set.** Before
   importing, the framework purges a `sys.modules` set defined
-  exactly: the plugin's **root package** (the top-level package of
-  its configured module, so `myplugins` for `myplugins.dice`),
-  meaning that package and every submodule under it, plus any
-  extra modules the plugin's config entry declared in
-  `purge_modules`, each with its submodules. Matching is on
-  package boundaries only (an exact name, or a name followed by a
-  dot), so purging `music` can never remove `musicbox`. Plugins
-  that share a top-level package share a purge root: reloading one
-  re-imports the shared tree. Nothing else is ever purged.
-  Framework modules and shared libraries the entry did not declare
-  keep their state, and any code that imported names from the
-  plugin earlier keeps the objects it already has.
+  exactly: the plugin's **configured module** itself and every
+  submodule under it, plus any extra modules the plugin's config
+  entry declared in `purge_modules`, each with its submodules.
+  The package the module lives in is not purged: for a plugin
+  loaded from `myplugins.dice`, the shared `myplugins` package
+  keeps its code and state, and so does a sibling plugin loaded
+  from `myplugins.coin`. Two plugins with disjoint subtrees of
+  one package therefore load together and reload independently,
+  and the loader refuses a plugin whose purge set would overlap
+  another loaded plugin's (see the loader rules above). Matching
+  is on package boundaries only (an exact name, or a name followed
+  by a dot), so purging `music` can never remove `musicbox`.
+  Nothing else is ever purged. Framework modules and shared
+  libraries the entry did not declare keep their state, and any
+  code that imported names from the plugin earlier keeps the
+  objects it already has.
 - **A failed reload leaves the plugin unloaded.** If teardown times
   out or raises, the re-import fails, or the new setup fails, the
   old registrations stay removed, no new ones remain, the plugin
