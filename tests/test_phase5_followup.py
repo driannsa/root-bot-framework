@@ -411,16 +411,9 @@ def test_drop_during_playback_reconnects_and_resumes():
             self.last_elapsed = 70.0
 
     created, orig_player = install_players([FinishPlayer])
-    orig_open = bot_module.open_stream
-    seeks = []
-
-    def fake_open(player, url, seek=0):
-        seeks.append(seek)
-        return (url, seek)
-
-    bot_module.open_stream = fake_open
+    drop = DropPlayer()
     try:
-        bot.player = DropPlayer()
+        bot.player = drop
         bot.voice_container = VA
         bot.voice_community = CA
         track = {
@@ -432,10 +425,14 @@ def test_drop_during_playback_reconnects_and_resumes():
         bot.queue = [bot.make_item(track, MSG)]
         asyncio.run(bot.playback_loop())
     finally:
-        bot_module.open_stream = orig_open
         bot_module.Player = orig_player
     # The track resumed on the fresh player at the drop position,
     # then played out; the session and queue state are coherent.
+    # (The seeks are the players' recorded stream openings: the
+    # connection opens each segment through stream_url now.)
+    seeks = [seek for _url, seek in drop.streamed] + [
+        seek for _url, seek in created[0].streamed
+    ]
     assert seeks == [0, 30.0]
     assert bot.player is created[0]
     assert bot.player.connected is True

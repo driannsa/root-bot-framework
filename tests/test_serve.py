@@ -378,6 +378,12 @@ class FakePlayer:
         self.played = []
         self.last_elapsed = 999.0
 
+    def stream_url(self, url, seek=0):
+        # Mirror ServePlayer.stream_url: the serve player opens a
+        # track URL through the module's open_stream, which these
+        # tests patch to script the stream (and record seeks).
+        return bot_module.open_stream(self, url, seek=seek)
+
     def stream_feed(self, feed, seek=0):
         return feed
 
