@@ -269,7 +269,8 @@ await conn.leave()
   as it is.
 - **`VoiceConnection` members:** `community_id`, `channel_id`,
   `state` (a `PlaybackState`: IDLE, PLAYING, PAUSED), `position`
-  (seconds played), `volume` (0.0 to 2.0), `current_url`,
+  (seconds played), `volume` (0.0 to 2.0, where 1.0 is the
+  normal, unscaled volume), `current_url`,
   `dropped`, `connected`; `play_url(url, *, seek=0.0,
   refresh=None)`, `pause()`, `resume()`, `stop()` (all three
   idempotent), `seek(position)`, `set_volume(volume)` (ValueError
