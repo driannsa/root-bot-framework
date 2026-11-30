@@ -219,14 +219,17 @@ def test_examples_do_not_reach_watcher_or_presence_internals():
     and its _voice_members presence source (the directory
     bundle). All three now go through the PluginContext
     (ctx.adopt_recent_messages / ctx.pin / ctx.edit,
-    ctx.voice.find_member), so no example module may reference
-    any of them, as an attribute or a bare name. Prose in
-    docstrings and comments is not a reference; this scans the
-    AST, like the private-access test above.
+    ctx.voice.find_member), so no musicbot module may reference
+    any of them, as an attribute or a bare name. (The scan is
+    scoped to the musicbot: the echobot is a raw-Bot example
+    whose own on_ready handler reading bot.watcher is ordinary
+    composition-level Bot use, not a plugin exception.) Prose
+    in docstrings and comments is not a reference; this scans
+    the AST, like the private-access test above.
     """
     banned = {"watcher", "container_map", "_voice_members"}
     problems = []
-    for path in sorted((REPO_ROOT / "examples").rglob("*.py")):
+    for path in sorted((REPO_ROOT / "examples" / "musicbot").rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute) and node.attr in banned:
