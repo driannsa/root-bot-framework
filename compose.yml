@@ -1,0 +1,69 @@
+# RootBot reference deployment: the music bot + Lavalink.
+#
+# Hard constraints (Phase 7, owner-ruled):
+# - Local build only. No image is pushed anywhere; there is no
+#   registry configuration in this file.
+# - NO default Lavalink password. LAVALINK_PASSWORD (and the
+#   bot's ROOT_TOKEN) must be set in the environment or an
+#   .env file next to this file; compose refuses to start
+#   without them.
+# - Lavalink is NOT published to the host: it has no ports
+#   mapping and is reachable only from the bot container on
+#   the compose network.
+# - The bot's health is a heartbeat file on the data volume:
+#   the wrapper below touches it while the bot process lives,
+#   and the healthcheck fails once it goes stale.
+# - Settings live on the named volume (config.json, the
+#   framework settings file), never in the image.
+
+services:
+  lavalink:
+    image: ghcr.io/lavalink-devs/lavalink:4.2.2
+    environment:
+      LAVALINK_SERVER_PASSWORD: ${LAVALINK_PASSWORD:?LAVALINK_PASSWORD is not set}
+      LAVALINK_SERVER_ADDRESS: 0.0.0.0
+      # The http and local sources stay off (SSRF): provider
+      # tracks come from the youtube plugin, direct URLs go
+      # through the framework's own validating fetcher. The
+      # youtube-source plugin jar goes in the plugins volume;
+      # see deploy/lavalink/README.md for building it.
+      LAVALINK_SERVER_SOURCES_HTTP: "false"
+      LAVALINK_SERVER_SOURCES_LOCAL: "false"
+    volumes:
+      - lavalink-plugins:/opt/Lavalink/plugins
+    # No ports: Lavalink is internal to this compose project.
+
+  bot:
+    build: .
+    depends_on:
+      - lavalink
+    environment:
+      ROOT_TOKEN: ${ROOT_TOKEN:?ROOT_TOKEN is not set}
+      LAVALINK_PASSWORD: ${LAVALINK_PASSWORD:?LAVALINK_PASSWORD is not set}
+      LAVALINK_BASE: http://lavalink:2333
+      ROOTBOT_CONFIG: /app/data/config.json
+    volumes:
+      - rootbot-data:/app/data
+    command:
+      - sh
+      - -c
+      - |
+        python -m examples.musicbot.musicbot serve &
+        pid=$$!
+        trap "kill $$pid" TERM INT
+        while kill -0 $$pid 2>/dev/null; do touch /app/data/heartbeat; sleep 15; done
+        wait $$pid
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os, sys, time; sys.exit(0 if time.time() - os.path.getmtime('/app/data/heartbeat') < 45 else 1)"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+volumes:
+  rootbot-data:
+  lavalink-plugins:
