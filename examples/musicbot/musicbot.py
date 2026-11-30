@@ -237,66 +237,6 @@ def smart_shuffle(items, avoid_first=None):
     return result
 
 
-class _BotDirectory:
-    """Read-only channel/presence directory for the plugin.
-
-    The PluginContext deliberately has no discovery surface, so
-    the serve composition hands the plugin this small read-only
-    view over the Bot it composed: the follow-me lookup needs a
-    community's voice channels, and it is a synchronous helper
-    (its callers run it in an executor), so it reads presence
-    synchronously too.
-    """
-
-    def __init__(self, bot):
-        self._bot = bot
-
-    def voice_channels(self, community_id):
-        comm = self._bot.communities.get(community_id) or {}
-        return [ch for ch in comm.get("channels", []) if ch.get("type") == 4]
-
-    def members(self, community_id, channel_id):
-        return self._bot._voice_members(community_id, channel_id)
-
-
-class _DashboardIO:
-    """The dashboard's channel to the bot's chat watcher.
-
-    DOCUMENTED EXCEPTION (guide, ADR-009): the pinned dashboard
-    keeps using the Bot-internal watcher path until a future
-    ``ctx.pin`` is approved. The dashboard adopts this bot's own
-    earlier message carrying the marker, which the ctx.edit
-    record (in-memory, per process) can never see, so it cannot
-    go through the PluginContext today. The serve composition
-    hands the plugin this bundle; everything else the plugin
-    does goes through its PluginContext.
-    """
-
-    def __init__(self, bot):
-        self._bot = bot
-
-    @property
-    def self_id(self):
-        return self._bot.self_id
-
-    def container_map(self):
-        return self._bot.container_map()
-
-    async def fetch(self, container_id, limit):
-        return await run_blocking(self._bot.watcher.fetch, container_id, limit)
-
-    async def send(self, container_id, text):
-        return await run_blocking(self._bot.watcher.send, container_id, text)
-
-    async def edit(self, container_id, message_id, text):
-        return await run_blocking(
-            self._bot.watcher.edit, container_id, message_id, text
-        )
-
-    async def pin(self, container_id, message_id):
-        return await run_blocking(self._bot.watcher.pin, container_id, message_id)
-
-
 class MusicPlugin:
     """The music bot as a plugin (Std section 4).
 
@@ -307,14 +247,15 @@ class MusicPlugin:
     entrypoint composes a plain Bot and loads this plugin into
     it: the plugin neither subclasses nor holds the Bot.
 
-    Two constructor-injected bundles are the documented
-    exceptions: the channel directory (the context has no
-    discovery surface; follow-me needs a community's voice
-    channels) and the dashboard IO (the pinned dashboard keeps
-    the Bot-internal watcher path until ``ctx.pin`` is approved;
-    see the guide and ADR-009). A third constructor argument,
-    ``voice_backend``, is not an exception but the test
-    injection point (a provisional rootbot.testing
+    Nothing is injected but the config and, in tests, a voice
+    backend: the dashboard adopts, pins and edits through
+    ``ctx.adopt_recent_messages`` / ``ctx.pin`` / ``ctx.edit``,
+    and follow-me discovery goes through ``ctx.channels`` and
+    ``ctx.voice.find_member``, so the two documented exceptions
+    this plugin used to carry (a dashboard IO bundle reaching
+    the chat watcher, and a channel directory bundle reaching
+    the Bot's presence internals) are gone. ``voice_backend``
+    is the test injection point (a provisional rootbot.testing
     FakeVoiceBackend); production composition never passes one.
 
     Teardown follows the owner's reload decision (2026-11-29):
@@ -329,10 +270,8 @@ class MusicPlugin:
     requires_framework = ">=0.2,<0.3"
     dependencies = ()
 
-    def __init__(self, cfg, *, directory, dashboard, voice_backend=None):
+    def __init__(self, cfg, *, voice_backend=None):
         self.cfg = cfg
-        self._directory = directory
-        self._dashboard = dashboard
         # Public test injection point: a rootbot.testing
         # FakeVoiceBackend (provisional) whose connections
         # preset_voice() installs. Production composition never
@@ -586,12 +525,7 @@ class MusicPlugin:
         cid = os.environ.get("ROOTBOT_DASHBOARD_CHANNEL") or self.cfg.get(
             "dashboard_container_id"
         )
-        if not cid:
-            return None
-        community_id = self._dashboard.container_map().get(cid)
-        if community_id is None:
-            return None
-        return cid, community_id
+        return cid or None
 
     def render_dashboard(self):
         lines = [box_top("MUSIC DASHBOARD")]
@@ -631,23 +565,24 @@ class MusicPlugin:
         return fenced_box(lines)
 
     async def setup_dashboard(self):
-        target = self.dashboard_target()
-        if not target:
-            print("serve: dashboard disabled (no channel configured/found)", flush=True)
+        cid = self.dashboard_target()
+        if not cid:
+            print("serve: dashboard disabled (no channel configured)", flush=True)
             return
-        cid, _community_id = target
         self.dashboard_container = cid
         try:
-            recent = await self._dashboard.fetch(cid, 50)
+            # The context returns only this bot's own messages
+            # and adopts their ids, so the marker scan below is
+            # the whole adoption test: an own message carrying
+            # the marker is the dashboard from an earlier process.
+            recent = await self._ctx.adopt_recent_messages(cid, 50)
         except Exception as e:
             print("serve: dashboard fetch error:", repr(e), flush=True)
             return
         for m in recent:
-            content = m.get("content") or ""
-            if m["user_id"] == self._dashboard.self_id and DASHBOARD_MARKER in (
-                content.lower()
-            ):
-                self.dashboard_id = m["id"]
+            content = m.content or ""
+            if DASHBOARD_MARKER in content.lower():
+                self.dashboard_id = m.id
                 break
         if self.dashboard_id:
             print(f"serve: dashboard adopted message {self.dashboard_id}", flush=True)
@@ -655,7 +590,7 @@ class MusicPlugin:
             return
         content = self.render_dashboard()
         try:
-            mid = await self._dashboard.send(cid, content)
+            mid = await self._ctx.send(cid, content)
         except Exception as e:
             print("serve: dashboard create error:", repr(e), flush=True)
             return
@@ -666,16 +601,11 @@ class MusicPlugin:
         self.dashboard_last_content = content
         self.dashboard_last_edit = time.time()
         print(f"serve: dashboard created message {mid}", flush=True)
-        try:
-            await self._dashboard.pin(cid, mid)
+        if await self._ctx.pin(cid, mid):
             self.dashboard_pinned = True
             print("serve: dashboard pinned", flush=True)
-        except Exception as e:
-            print(
-                "serve: dashboard pin failed (continuing unpinned):",
-                repr(e),
-                flush=True,
-            )
+        else:
+            print("serve: dashboard pin failed (continuing unpinned)", flush=True)
 
     async def refresh_dashboard(self, force=False):
         if not self.dashboard_id or not self.dashboard_container:
@@ -686,35 +616,33 @@ class MusicPlugin:
         now = time.time()
         if not force and now - self.dashboard_last_edit < DASHBOARD_MIN_EDIT_SECONDS:
             return
-        try:
-            await self._dashboard.edit(
-                self.dashboard_container,
-                self.dashboard_id,
-                content,
-            )
-        except Exception as e:
-            print("serve: dashboard edit error:", repr(e), flush=True)
+        if not await self._ctx.edit(
+            self.dashboard_container,
+            self.dashboard_id,
+            content,
+        ):
+            # A refused or failed edit keeps the old recorded
+            # content, so a later refresh retries the change
+            # (the failure itself is logged by the context).
+            print("serve: dashboard edit failed (continuing)", flush=True)
             return
         self.dashboard_last_content = content
         self.dashboard_last_edit = now
 
-    def find_author_voice(self, user_id, community_id):
-        for ch in self._directory.voice_channels(community_id):
-            try:
-                members = self._directory.members(community_id, ch["id"])
-            except Exception as e:
-                print("serve: presence error:", repr(e), flush=True)
-                continue
-            if user_id in [m.user_id for m in members]:
-                return ch["id"]
-        return None
+    async def find_author_voice(self, user_id, community_id):
+        """The voice channel ``user_id`` is in, or None (follow-me).
+
+        Goes through ``ctx.voice.find_member``: the bounded scan
+        skips channels whose presence read fails, exactly as the
+        hand-rolled scan this replaces did.
+        """
+        member = await self._ctx.voice.find_member(community_id, user_id)
+        return member.channel_id if member is not None else None
 
     async def prepare_voice(self, msg):
         if self._conn:
             return True
-        target = await run_blocking(
-            self.find_author_voice, msg["user_id"], msg["community_id"]
-        )
+        target = await self.find_author_voice(msg["user_id"], msg["community_id"])
         if not target:
             await self.say(
                 msg["container_id"], "Join a voice channel first, then !play."
@@ -1410,12 +1338,7 @@ class ServeBot:
         bot.voice_player_factory = _serve_player_factory
         if voice_backend is not None:
             voice_backend.bind(bot)
-        plugin = MusicPlugin(
-            cfg,
-            directory=_BotDirectory(bot),
-            dashboard=_DashboardIO(bot),
-            voice_backend=voice_backend,
-        )
+        plugin = MusicPlugin(cfg, voice_backend=voice_backend)
         self.__dict__["_bot"] = bot
         self.__dict__["_plugin"] = plugin
         # The bot is assembled through the plugin contract: loading

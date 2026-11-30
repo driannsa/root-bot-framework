@@ -67,7 +67,7 @@ class _Ctx:
 
 
 def _plugin(cfg):
-    plugin = musicbot.MusicPlugin(cfg, directory=None, dashboard=None)
+    plugin = musicbot.MusicPlugin(cfg)
     plugin._ctx = _Ctx()
     return plugin
 
