@@ -41,31 +41,42 @@ def open_stream(player, url, seek=0):
 
 
 class ServePlayer(_BasePlayer):
-    """The serve bot's player: provider streams behind stream_url.
+    """The serve bot's player: two routes, split by URL kind.
 
-    The framework player's ``stream_url`` opens a URL with ffmpeg
-    directly, but a music track URL is a provider locator (a
-    YouTube page), not a media file. The serve player resolves it
-    the way the bot always has (see ``open_stream``): the Lavalink
-    stream endpoint when Lavalink is available, yt-dlp otherwise.
-    The plugin hands the connection the locator URL (and, as its
-    refresh callback, the same locator again): every (re)open
-    resolves it fresh.
+    A provider track URL is a locator (a YouTube page), not a
+    media file: provider locators resolve the way the bot always
+    has (see ``open_stream``): the Lavalink stream endpoint when
+    Lavalink is available, yt-dlp otherwise. Any other URL is a
+    direct media URL (only reachable when the operator enabled
+    ``allow_direct_urls``) and goes through the framework
+    player's validating fetcher instead: a direct URL must never
+    reach yt-dlp or Lavalink, whose own DNS, redirects and
+    network handling the framework cannot check. The plugin
+    hands the connection the track URL (and, as its refresh
+    callback, the same URL again): every (re)open routes it
+    fresh.
     """
 
     def stream_url(self, url, seek=0):
         return open_stream(self, url, seek=seek)
 
     async def open_url_stream(self, url, seek=0, policy=None):
-        """Provider locators never go through the framework fetcher.
+        """Route by URL kind (Std section 4).
 
-        A track URL here is a locator (a YouTube page), not media
-        bytes: ``open_stream`` resolves it fresh (the Lavalink
-        stream endpoint or a yt-dlp subprocess, piped to ffmpeg).
-        The facade's URL validation has already run on the
-        locator; the fetch slot of the returned pair is None.
+        Provider locators resolve through ``open_stream``; the
+        fetch slot of the returned pair is None, because nothing
+        is fetched by the framework on that route (Lavalink's
+        server fetches provider media on its side, and yt-dlp
+        opens the provider itself). Non-provider URLs delegate
+        to the framework player's fetcher path with the caller's
+        policy, so the URL is resolved once, validated, pinned
+        and fetched by ``rootbot.voice.fetch`` before ffmpeg sees
+        a byte, and a rejected URL surfaces as the fetcher's
+        error instead of playing.
         """
-        return self.stream_url(url, seek=seek), None
+        if is_provider_url(url):
+            return self.stream_url(url, seek=seek), None
+        return await super().open_url_stream(url, seek=seek, policy=policy)
 
 
 # The player class the serve voice factory builds, and the class
