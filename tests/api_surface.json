@@ -160,6 +160,7 @@
   "youtube_id": "youtube_id(url: str) -> str | None"
  },
  "rootbot.plugins": {
+  "MAX_VOICE_CHANNEL_SCAN": "MAX_VOICE_CHANNEL_SCAN",
   "PLUGIN_API_VERSION": "PLUGIN_API_VERSION",
   "Plugin": "Plugin(*args, **kwargs)",
   "PluginContext": "PluginContext(bot: Any, record: rootbot.plugins._PluginRecord) -> None",
