@@ -294,7 +294,7 @@ import threading
 
 from examples.musicbot import musicbot as bot_module
 from examples.musicbot.musicbot import ServeBot
-from rootbot.testing import FakePlayer
+from rootbot.testing import FakePlayer, FakeVoiceBackend, wait_until
 from rootbot.voice.session import PlaybackState, live_processes
 
 CFG = {
@@ -339,7 +339,7 @@ class StubWatcher:
 
 
 def make_serve_bot(clock=None):
-    bot = ServeBot(FakeServeApi(), dict(CFG))
+    bot = ServeBot(FakeServeApi(), dict(CFG), voice_backend=FakeVoiceBackend())
     bot.communities = {
         CA: {"name": "Alpha", "channels": [{"id": VA, "name": "va", "type": 4}]},
     }
@@ -384,7 +384,7 @@ def _watchdog_bot():
     bot = make_serve_bot(clock=clock)
     player = FakePlayer()
     player.connected = True
-    bot.player = player
+    bot.preset_voice(player)
     bot.voice_container = VA
     bot.voice_community = CA
     return clock, bot, player
@@ -410,7 +410,7 @@ def test_watchdog_quiet_while_paused():
         finally:
             bot.play_task.cancel()
             await asyncio.gather(bot.play_task, return_exceptions=True)
-        assert bot.player is player
+        assert bot._conn._player is player
         assert bot.api.session_calls == 0
 
     asyncio.run(scenario())
@@ -424,7 +424,7 @@ def test_watchdog_quiet_while_idle():
         # The watchdog did run (it registered the healthy session);
         # it simply never escalated to a reconnect.
         assert bot._voice_seen_connected is True
-        assert bot.player is player
+        assert bot._conn._player is player
         assert bot.api.session_calls == 0
 
     asyncio.run(scenario())
@@ -442,7 +442,7 @@ def test_watchdog_quiet_between_tracks():
         finally:
             bot.play_task.cancel()
             await asyncio.gather(bot.play_task, return_exceptions=True)
-        assert bot.player is player
+        assert bot._conn._player is player
         assert bot.api.session_calls == 0
         assert len(bot.queue) == 1
 
@@ -544,14 +544,6 @@ class ManualPlayer(FakePlayer):
         super().stop_current()
 
 
-async def _until(predicate, budget=200):
-    for _ in range(budget):
-        await _pump(5)
-        if predicate():
-            return True
-    return predicate()
-
-
 async def _cancel_playback(bot):
     if bot.play_task is not None:
         bot.play_task.cancel()
@@ -579,7 +571,7 @@ async def _skip_twice_scenario():
     bot.api.presence[(CA, VA)] = [USER_A]
     player = ManualPlayer()
     player.connected = True
-    bot.player = player
+    bot.preset_voice(player)
     bot.voice_container = VA
     bot.voice_community = CA
     items = [
@@ -657,7 +649,7 @@ def test_skip_twice_with_slow_announce_advances_once():
         bot.api.presence[(CA, VA)] = [USER_A]
         player = ManualPlayer()
         player.connected = True
-        bot.player = player
+        bot.preset_voice(player)
         bot.voice_container = VA
         bot.voice_community = CA
         # Hold the first say() that announces Song B. The announce
@@ -772,14 +764,17 @@ def test_play_then_stop_immediately_leaves_nothing_playing():
             await _pump(10)
             gate.set()
             await asyncio.gather(play_task, stop_task)
-            await _until(lambda: bot.play_task is None)
+            await wait_until(
+                lambda: bot.play_task is None,
+                state=lambda: f"play_task={bot.play_task!r} current={bot.current!r}",
+            )
             # Whichever way the two commands interleaved, the stop
             # is the last word: nothing is playing, nobody is left
             # sitting in voice with a resurrected track.
             assert bot.current is None
             assert bot.queue == []
             assert bot.play_task is None
-            assert bot.player is None
+            assert bot._conn is None
             assert live_processes() == []
         finally:
             gate.set()
@@ -815,7 +810,10 @@ def test_play_during_active_search_pick_keeps_both():
             await bot.handle(
                 _serve_msg("!play https://www.youtube.com/watch?v=vd", "q2")
             )
-            assert await _until(lambda: bot.current is not None)
+            await wait_until(
+                lambda: bot.current is not None,
+                state=lambda: f"current={bot.current!r} picks={list(bot.picks)!r}",
+            )
             await bot.handle(_serve_msg("1", "q3"))
             assert (USER_A, TA) not in bot.picks
             # The direct track is playing; the picked track queued

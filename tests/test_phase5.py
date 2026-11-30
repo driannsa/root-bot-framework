@@ -556,6 +556,7 @@ def test_fake_track_provider_failure():
 from examples.musicbot import musicbot as bot_module
 from examples.musicbot.musicbot import ServeBot
 from rootbot.testing import FakePlayer as FrameworkFakePlayer
+from rootbot.testing import FakeVoiceBackend
 
 CA = "aaaaaaaa-1111-4111-8111-111111111111"
 CB = "bbbbbbbb-2222-4222-8222-222222222222"
@@ -602,7 +603,7 @@ class StubWatcher:
 
 
 def make_serve_bot(api=None):
-    bot = ServeBot(api or FakeServeApi(), dict(CFG))
+    bot = ServeBot(api or FakeServeApi(), dict(CFG), voice_backend=FakeVoiceBackend())
     bot.communities = {
         CA: {"name": "Alpha", "channels": [{"id": VA, "name": "va", "type": 4}]},
         CB: {"name": "Beta", "channels": [{"id": VB, "name": "vb", "type": 4}]},
@@ -623,13 +624,14 @@ def serve_track(vid, title=None):
 def test_playback_state_transitions():
     bot = make_serve_bot()
     assert bot.playback_state is PlaybackState.IDLE
-    bot.player = FrameworkFakePlayer()
+    fake = FrameworkFakePlayer()
+    bot.preset_voice(fake)
     bot.current = bot.make_item(serve_track("v1"), MSG)
     assert bot.playback_state is PlaybackState.PLAYING
-    bot.player.set_paused(True)
+    fake.set_paused(True)
     assert bot.playback_state is PlaybackState.PAUSED
     assert "Status: PAUSED" in bot.render_dashboard()
-    bot.player.set_paused(False)
+    fake.set_paused(False)
     assert "Status: PLAYING" in bot.render_dashboard()
     bot.current = None
     assert bot.playback_state is PlaybackState.IDLE
@@ -649,7 +651,7 @@ def test_ensure_voice_session_create_failure_leaves_no_player():
             await bot.ensure_voice()
 
     asyncio.run(scenario())
-    assert bot.player is None
+    assert bot._conn is None
     assert bot.voice_container is None
     assert bot.voice_community is None
 
@@ -681,14 +683,14 @@ def test_ensure_voice_connect_failure_cleans_up():
         bot_module.Player = orig
     # The half-connected player was disconnected and never installed.
     assert cleaned == [True]
-    assert bot.player is None
+    assert bot._conn is None
     assert bot.voice_container is None
     assert bot.voice_community is None
 
 
 def test_cmd_play_provider_down_gives_user_facing_reply():
     bot = make_serve_bot()
-    bot.player = object()  # voice already up; resolve happens first anyway
+    bot.preset_voice(object())  # voice already up; resolve happens first anyway
     orig_resolve = bot_module.lavalink_resolve
     orig_search = bot_module.lavalink_search
 
@@ -722,7 +724,7 @@ def test_stream_failure_mid_track_cleans_up():
             self.played.append(proc)
             raise RuntimeError("stream died")
 
-    bot.player = ExplodingPlayer()
+    bot.preset_voice(ExplodingPlayer())
     bot.voice_container = VA
     bot.voice_community = CA
     orig_open = bot_module.open_stream
@@ -751,7 +753,7 @@ def test_stream_failure_mid_track_cleans_up():
 def test_leave_voice_disconnects_and_clears_state():
     bot = make_serve_bot()
     fake = FrameworkFakePlayer()
-    bot.player = fake
+    bot.preset_voice(fake)
     bot.voice_container = VA
     bot.voice_community = CA
 
@@ -761,7 +763,7 @@ def test_leave_voice_disconnects_and_clears_state():
 
     asyncio.run(scenario())
     assert fake.connected is False
-    assert bot.player is None
+    assert bot._conn is None
     assert bot.voice_container is None
     assert bot.voice_community is None
 
@@ -844,7 +846,7 @@ def test_idle_leave_uses_community_override():
     bot = make_serve_bot()
     bot.set_settings(CA, CommunitySettings(idle_leave_seconds=7))
     bot.voice_community = CA
-    bot.player = FrameworkFakePlayer()
+    bot.preset_voice(FrameworkFakePlayer())
     clock = FakeClock()
     bot._clock_obj = clock
 
@@ -855,9 +857,9 @@ def test_idle_leave_uses_community_override():
         clock.advance(6)
         for _ in range(5):
             await asyncio.sleep(0)
-        assert bot.player is not None  # not yet: 6 < 7
+        assert bot._conn is not None  # not yet: 6 < 7
         clock.advance(1)
         await task
 
     asyncio.run(scenario())
-    assert bot.player is None  # left once the override elapsed
+    assert bot._conn is None  # left once the override elapsed

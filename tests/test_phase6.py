@@ -1269,7 +1269,7 @@ def test_disable_covers_commands_events_middleware_and_help():
 # --- The music bot through the new contract (item H) ----------------------
 
 from examples.musicbot.musicbot import ServeBot
-from rootbot.testing import FakePlayer
+from rootbot.testing import FakePlayer, FakeVoiceBackend
 
 MUSIC_CFG = {
     "community_id": CA,
@@ -1311,7 +1311,7 @@ def _serve_track(vid):
 
 
 def _make_serve_bot():
-    bot = ServeBot(_FakeServeApi(), dict(MUSIC_CFG))
+    bot = ServeBot(_FakeServeApi(), dict(MUSIC_CFG), voice_backend=FakeVoiceBackend())
     bot.communities = {
         CA: {"name": "Alpha", "channels": [{"id": VA, "name": "va", "type": 4}]},
     }
@@ -1338,14 +1338,14 @@ def test_music_unload_while_playing_stops_and_leaves():
         bot = _make_serve_bot()
         player = FakePlayer()
         player.connected = True
-        bot.player = player
+        bot.preset_voice(player)
         bot.voice_container = VA
         bot.voice_community = CA
         bot.current = bot.make_item(_serve_track("v1"), MUSIC_MSG)
         bot.play_task = asyncio.ensure_future(asyncio.sleep(3600))
         await bot.unload_plugin("music")
         assert player.connected is False  # leave_voice disconnected it
-        assert bot.player is None
+        assert bot._conn is None
         assert bot.play_task.done()  # playback task cancelled and awaited
         assert bot.current is None
         assert "play" not in bot.commands

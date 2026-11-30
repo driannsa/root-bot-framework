@@ -180,11 +180,13 @@
   "FakePlayer": "FakePlayer(fail_connect: bool = False)",
   "FakeRootApi": "FakeRootApi(self_id: str = 'bot-user', communities: list[rootbot.models.Community] | None = None, channels: dict[str, list[rootbot.models.Channel]] | None = None, messages: dict[str | None, list[rootbot.models.Message]] | None = None, presence: dict[tuple[str, str], list[rootbot.models.VoiceMember]] | None = None)",
   "FakeTrackProvider": "FakeTrackProvider(tracks: dict[str, list[rootbot.models.Track]] | None = None)",
+  "FakeVoiceBackend": "FakeVoiceBackend(player: Any = None)",
   "fake_channel": "fake_channel(channel_id: str, name: str = 'general', type: int = 1, community_id: str | None = None) -> rootbot.models.Channel",
   "fake_community": "fake_community(community_id: str, name: str = 'Community') -> rootbot.models.Community",
   "fake_message": "fake_message(message_id: str, user_id: str, content: str, container_id: str, community_id: str, user_name: str | None = None) -> rootbot.models.Message",
   "fake_voice_member": "fake_voice_member(user_id: str, channel_id: str, community_id: str) -> rootbot.models.VoiceMember",
-  "load_payload_fixture": "load_payload_fixture(path: str) -> dict[str, typing.Any]"
+  "load_payload_fixture": "load_payload_fixture(path: str) -> dict[str, typing.Any]",
+  "wait_until": "wait_until(condition: asyncio.locks.Event | collections.abc.Callable[[], bool], *, clock: rootbot.testing.FakeClock | None = None, budget: int = 200, state: str | collections.abc.Callable[[], str] | None = None) -> None"
  },
  "rootbot.text": {
   "paginate": "paginate(text: str, limit: int = 2000) -> list[str]",

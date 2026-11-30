@@ -1,18 +1,33 @@
+"""Test doubles for framework consumers (PROVISIONAL, Std section 4).
+
+Everything in this module is provisional: it is excluded from
+the framework's stability promise, and its surface may change
+in any release. The doubles mirror the framework's own test
+needs (a controllable clock, an in-memory Root API, a fake
+voice player and voice backend, a fake track provider) so
+plugin authors can test against the same seams the framework
+tests use.
+"""
+
 import asyncio
-from typing import Any
+from collections.abc import Callable
+from typing import Any, cast
 
 from rootbot.core.models import Channel, Community, Message, Track, VoiceMember
+from rootbot.plugins import VoiceConnection
 
 __all__ = [
     "FakeClock",
     "FakePlayer",
     "FakeRootApi",
     "FakeTrackProvider",
+    "FakeVoiceBackend",
     "fake_channel",
     "fake_community",
     "fake_message",
     "fake_voice_member",
     "load_payload_fixture",
+    "wait_until",
 ]
 
 
@@ -276,6 +291,99 @@ class FakePlayer:
 
     def played_seconds(self) -> float:
         return self.last_elapsed
+
+
+class FakeVoiceBackend:
+    """PROVISIONAL injectable voice backend for tests (Std section 4).
+
+    The framework-supported replacement for reaching into a
+    plugin's context to hand-build a voice connection around a
+    fake player. A test constructs one, hands it to the code
+    under test through its public injection point (the music
+    example: the ``voice_backend`` argument of ``ServeBot`` and
+    ``MusicPlugin``), scripts the player the next connection
+    should wrap with :meth:`script`, and the plugin's
+    ``preset_voice()`` hook (or :meth:`connect` directly) builds
+    a REAL framework ``VoiceConnection`` around that player.
+    Everything the engine then does (state, position, drop
+    handling, leave) is the framework's own connection
+    behaviour; only the transport is faked.
+
+    The backend must be bound to a Bot before :meth:`connect`
+    is used: the composition root that owns the Bot does it (a
+    ``ServeBot`` handed a backend binds it), or the test calls
+    :meth:`bind` itself.
+    """
+
+    def __init__(self, player: Any = None):
+        self.player: Any = player if player is not None else FakePlayer()
+        self.connections: list[VoiceConnection] = []
+        self._bot: Any = None
+
+    def bind(self, bot: Any) -> "FakeVoiceBackend":
+        """Attach the backend to a Bot; returns self for chaining."""
+        self._bot = bot
+        return self
+
+    def script(self, player: Any) -> Any:
+        """Set the player the next connection wraps; returns it."""
+        self.player = player
+        return player
+
+    def connect(
+        self, plugin_name: str, community_id: str, channel_id: str
+    ) -> VoiceConnection:
+        """A real VoiceConnection around the scripted player."""
+        if self._bot is None:
+            raise RuntimeError(
+                "FakeVoiceBackend.connect called before bind(bot): "
+                "hand the backend to the composition root or call bind()"
+            )
+        conn = VoiceConnection(
+            self._bot, plugin_name, community_id, channel_id, self.player
+        )
+        self.connections.append(conn)
+        return conn
+
+
+async def wait_until(
+    condition: asyncio.Event | Callable[[], bool],
+    *,
+    clock: FakeClock | None = None,
+    budget: int = 200,
+    state: str | Callable[[], str] | None = None,
+) -> None:
+    """Pump the event loop until ``condition`` holds (Std section 31).
+
+    The one test-wait helper: ``condition`` is an event with an
+    ``is_set()`` method (an ``asyncio.Event``, or a
+    ``threading.Event`` for executor-thread gates) or a zero-arg
+    callable returning a bool. Each round yields to
+    the loop a few times so tasks in flight make progress; when
+    ``clock`` (a FakeClock) is given it is advanced a step each
+    round, so code sleeping on the clock progresses too (the
+    pump-until-done pattern the reconnect tests established).
+    After ``budget`` rounds without the condition holding, raises
+    AssertionError, with ``state`` (a string, or a zero-arg
+    callable returning one) in the message, instead of hanging or
+    silently returning a falsy answer a caller might ignore.
+    """
+    is_set = getattr(condition, "is_set", None)
+    check: Callable[[], bool] = (
+        is_set if callable(is_set) else cast(Callable[[], bool], condition)
+    )
+    for _ in range(budget):
+        for _ in range(5):
+            await asyncio.sleep(0)
+        if check():
+            return
+        if clock is not None:
+            clock.advance(1.0)
+    detail = state() if callable(state) else state
+    message = f"wait_until: condition not met after {budget} rounds"
+    if detail:
+        message += f"; state: {detail}"
+    raise AssertionError(message)
 
 
 class FakeTrackProvider:

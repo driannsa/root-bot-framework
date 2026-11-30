@@ -12,6 +12,7 @@ from examples.musicbot.musicbot import ServeBot, progress_bar, smart_shuffle
 from rootbot.core import wire
 from rootbot.core.chat import ChatWatcher
 from rootbot.core.client import RootApi
+from rootbot.testing import FakeVoiceBackend
 
 CA = "aaaaaaaa-1111-4111-8111-111111111111"
 CB = "bbbbbbbb-2222-4222-8222-222222222222"
@@ -113,7 +114,7 @@ class FakeServeApi:
 
 
 def make_bot(api):
-    bot = ServeBot(api, dict(CFG))
+    bot = ServeBot(api, dict(CFG), voice_backend=FakeVoiceBackend())
     bot.communities = {
         CA: {"name": "Alpha", "channels": [{"id": VA, "name": "va", "type": 4}]},
         CB: {"name": "Beta", "channels": [{"id": VB, "name": "vb", "type": 4}]},
@@ -173,7 +174,7 @@ def test_gate_uses_voice_community():
     api = FakeServeApi()
     bot = make_bot(api)
     bot.watcher = StubWatcher()
-    bot.player = object()
+    bot.preset_voice(object())
     bot.voice_container = VA
     bot.voice_community = CA
     api.presence[(CA, VA)] = [USER]
@@ -422,7 +423,8 @@ def test_playback_loop_autoplay():
     api = FakeServeApi()
     bot = make_bot(api)
     bot.watcher = StubWatcher()
-    bot.player = FakePlayer()
+    player = FakePlayer()
+    bot.preset_voice(player)
     bot.schedule_idle_leave = lambda: None
     bot.autoplay = True
     calls = {"n": 0}
@@ -444,7 +446,7 @@ def test_playback_loop_autoplay():
         bot_module.open_stream = orig_open
     check(
         "loop played seed then mix",
-        bot.player.played
+        player.played
         == [
             "https://www.youtube.com/watch?v=vSeed",
             "https://www.youtube.com/watch?v=vMix1",
@@ -471,7 +473,7 @@ def test_playback_loop_stop_suppresses_autoplay():
             bot.leave_now = True
             bot.queue.clear()
 
-    bot.player = StopPlayer()
+    bot.preset_voice(StopPlayer())
     orig = with_resolve(bot, fake_resolve)
     orig_open = bot_module.open_stream
     bot_module.open_stream = lambda player, url, seek=0: url
@@ -482,7 +484,7 @@ def test_playback_loop_stop_suppresses_autoplay():
         bot_module.lavalink_resolve = orig
         bot_module.open_stream = orig_open
     check("stop never triggers autoplay load", calls["n"] == 0)
-    check("stop leaves voice", bot.player is None)
+    check("stop leaves voice", bot._conn is None)
 
 
 def test_progress_bar():
@@ -668,7 +670,7 @@ class DashPlayer:
 def make_dash_bot(existing=None, pin_fail=False):
     api = FakeServeApi()
     cfg = dict(CFG, dashboard_container_id=TA)
-    bot = ServeBot(api, cfg)
+    bot = ServeBot(api, cfg, voice_backend=FakeVoiceBackend())
     bot.communities = {
         CA: {
             "name": "Alpha",
@@ -711,7 +713,8 @@ def test_dashboard_render():
         "container_id": TA,
     }
     bot.current = item
-    bot.player = DashPlayer()
+    dash = DashPlayer()
+    bot.preset_voice(dash)
     bot.queue = [dict(item, title=f"Q{i}") for i in range(7)]
     playing = bot.render_dashboard()
     check("dash render playing", "Status: PLAYING" in playing)
@@ -724,7 +727,7 @@ def test_dashboard_render():
         "dash render queue count and overflow",
         "Up next (7)" in playing and "...and 2 more" in playing,
     )
-    bot.player.paused = True
+    dash.paused = True
     paused = bot.render_dashboard()
     check(
         "dash render paused",
@@ -890,7 +893,7 @@ def test_cmd_play_wrapped_url():
     api = FakeServeApi()
     bot = make_bot(api)
     bot.watcher = StubWatcher()
-    bot.player = object()
+    bot.preset_voice(object())
     bot.kick_playback = lambda: None
     seen = []
     orig = bot_module.lavalink_resolve
@@ -932,7 +935,7 @@ def run_scripted(elapsed_seq, interrupt_on=None, stop_on=None, duration=200000):
     player = ScriptedPlayer(
         elapsed_seq, bot=bot, interrupt_on=interrupt_on, stop_on=stop_on
     )
-    bot.player = player
+    bot.preset_voice(player)
     seeks = []
     orig_open = bot_module.open_stream
 
@@ -987,7 +990,7 @@ def test_skip_never_resumes():
 def test_stop_never_resumes():
     bot, player, seeks = run_scripted([50], stop_on=1)
     check("stop no resume", seeks == [0] and len(player.played) == 1)
-    check("stop leaves voice after early end", bot.player is None)
+    check("stop leaves voice after early end", bot._conn is None)
 
 
 def test_open_stream_passes_seek():

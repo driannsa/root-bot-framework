@@ -39,6 +39,7 @@ from rootbot.testing import (
     fake_channel,
     fake_community,
     fake_message,
+    wait_until,
 )
 from rootbot.voice.session import live_processes
 
@@ -52,14 +53,6 @@ BOTID = "dddddddd-8888-4888-8888-888888888888"
 async def _pump(times=8):
     for _ in range(times):
         await asyncio.sleep(0)
-
-
-async def _until(predicate, budget=200):
-    for _ in range(budget):
-        await _pump(5)
-        if predicate():
-            return True
-    return predicate()
 
 
 # --- Framework harness (health tests) ---------------------------------
@@ -158,7 +151,10 @@ def test_health_reports_saturation_while_poll_is_fine():
         try:
             # Handlers fill the cap and the rest of the batch waits:
             # saturated, while the poll itself is succeeding.
-            assert await _until(lambda: bot.health().dispatch_saturated)
+            await wait_until(
+                lambda: bot.health().dispatch_saturated,
+                state=lambda: repr(bot.health()),
+            )
             health = bot.health()
             assert health.dispatch_inflight == cap
             assert health.dispatch_waiting == total - cap
@@ -166,11 +162,12 @@ def test_health_reports_saturation_while_poll_is_fine():
             assert health.poll_consecutive_errors == 0
             # Drain: saturation clears, counters return to zero.
             release.set()
-            assert await _until(
+            await wait_until(
                 lambda: (
                     bot.health().dispatch_inflight == 0
                     and bot.health().dispatch_waiting == 0
-                )
+                ),
+                state=lambda: repr(bot.health()),
             )
             health = bot.health()
             assert health.dispatch_saturated is False
@@ -207,7 +204,10 @@ def test_health_reports_poll_failure_and_recovers():
             watcher.failing = False
             clock.advance(5)
             await _pump(10)
-            assert await _until(lambda: not bot.health().poll_failing)
+            await wait_until(
+                lambda: not bot.health().poll_failing,
+                state=lambda: repr(bot.health()),
+            )
             health = bot.health()
             assert health.poll_consecutive_errors == 0
             assert health.dispatch_saturated is False
@@ -367,7 +367,7 @@ def test_stop_returns_immediately_while_resolve_pending():
             )
             # The resolve is genuinely in flight, blocked in the
             # executor, and the gate stays shut for the whole stop.
-            assert await _until(lambda: entered.is_set())
+            await wait_until(entered)
             await asyncio.wait_for(bot.handle(_serve_msg("!stop", "p2")), timeout=5)
             assert not gate.is_set()
             assert "Stopped." in _replies(bot)
@@ -378,7 +378,7 @@ def test_stop_returns_immediately_while_resolve_pending():
             assert bot.current is None
             assert bot.queue == []
             assert bot.play_task is None
-            assert bot.player is None
+            assert bot._conn is None
             assert live_processes() == []
             assert any("cancelled" in text for text in _replies(bot))
         finally:
@@ -408,7 +408,7 @@ def test_clear_during_pending_resolve_discards():
             play_task = asyncio.ensure_future(
                 bot.handle(_serve_msg("!play https://www.youtube.com/watch?v=v1", "p1"))
             )
-            assert await _until(lambda: entered.is_set())
+            await wait_until(entered)
             # !clear also lands immediately and empties the queue.
             await asyncio.wait_for(bot.handle(_serve_msg("!clear", "p2")), timeout=5)
             assert bot.queue == []
@@ -417,7 +417,7 @@ def test_clear_during_pending_resolve_discards():
             assert bot.current is None
             assert bot.queue == []
             assert bot.play_task is None
-            assert bot.player is None
+            assert bot._conn is None
             assert live_processes() == []
             assert any("cancelled" in text for text in _replies(bot))
         finally:
@@ -456,13 +456,14 @@ def test_concurrent_plays_enqueue_in_completion_order():
             play_a = asyncio.ensure_future(
                 bot.handle(_serve_msg("!play https://www.youtube.com/watch?v=vA", "p1"))
             )
-            assert await _until(lambda: entered_a.is_set())
+            await wait_until(entered_a)
             play_b = asyncio.ensure_future(
                 bot.handle(_serve_msg("!play https://www.youtube.com/watch?v=vB", "p2"))
             )
             await asyncio.wait_for(play_b, timeout=5)
-            assert await _until(
-                lambda: bot.current is not None and bot.current["title"] == "Song B"
+            await wait_until(
+                lambda: bot.current is not None and bot.current["title"] == "Song B",
+                state=lambda: f"current={bot.current!r} queue={bot.queue!r}",
             )
             gate_a.set()
             await asyncio.wait_for(play_a, timeout=5)
@@ -502,7 +503,7 @@ def test_pick_after_stop_is_discarded():
             assert bot.current is None
             assert bot.queue == []
             assert bot.play_task is None
-            assert bot.player is None
+            assert bot._conn is None
             assert live_processes() == []
             assert any("cancelled" in text for text in _replies(bot))
         finally:
