@@ -316,7 +316,9 @@ def _check_python_too_old(config: BotConfig | None) -> str | None:
 # example's configuration surface, not in BotConfig, so a
 # BotConfig preflight cannot evaluate it (and must not fail
 # non-music bots for it). It is raised by rootbot.music.Lavalink
-# at resolution time, which is the music example's startup path.
+# at resolution time; the music example builds its client at
+# startup (in main(), not at import), so startup is where an
+# operator hits it.
 _CHECKS: dict[str, Callable[[BotConfig | None], str | None]] = {
     "missing_token": _check_missing_token,
     "invalid_config": _check_invalid_config,
