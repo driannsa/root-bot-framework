@@ -45,9 +45,9 @@ The clauses this rests on, in Root's words:
   (Section 13)
 
 Read the live Terms of Use at
-https://www.rootapp.com/terms-of-use (as read on 2026-11-30;
-terms may change, check the live page). This summary is not
-legal advice.
+https://www.rootapp.com/terms-of-use (effective February 19,
+2026, as read on 2026-11-30; terms may change, check the live
+page). This summary is not legal advice.
 <!-- TERMS-NOTICE:END -->
 
 - **Use a throwaway account, never your main.** The bot is the

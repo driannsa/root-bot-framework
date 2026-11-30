@@ -9,7 +9,10 @@ surfaces copy from here, never from each other.
 
 The wording was verified claim by claim against the live Terms of
 Use at https://www.rootapp.com/terms-of-use as read on 2026-11-30.
-The live page states no effective date and no last-updated date.
+The live page's header states "Effective: February 19, 2026"
+and no last-updated date; the header line is not part of the
+page's body text, so a plain text fetch misses it (confirmed in
+a rendered browser view on 2026-11-30).
 To update the wording: re-read the live page, re-verify every
 claim, then change this file and the README block together.
 
@@ -46,9 +49,9 @@ The clauses this rests on, in Root's words:
   (Section 13)
 
 Read the live Terms of Use at
-https://www.rootapp.com/terms-of-use (as read on 2026-11-30;
-terms may change, check the live page). This summary is not
-legal advice.
+https://www.rootapp.com/terms-of-use (effective February 19,
+2026, as read on 2026-11-30; terms may change, check the live
+page). This summary is not legal advice.
 <!-- TERMS-NOTICE:END -->
 
 ## Related canonical line
