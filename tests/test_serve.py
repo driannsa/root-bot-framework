@@ -127,9 +127,13 @@ def test_follow_me_per_community():
     api.presence[(CB, VB)] = [USER]
     bot = make_bot(api)
     check(
-        "follow-me finds author in own community", bot.find_author_voice(USER, CB) == VB
+        "follow-me finds author in own community",
+        asyncio.run(bot.find_author_voice(USER, CB)) == VB,
     )
-    check("follow-me ignores other community", bot.find_author_voice(USER, CA) is None)
+    check(
+        "follow-me ignores other community",
+        asyncio.run(bot.find_author_voice(USER, CA)) is None,
+    )
 
 
 def test_discover_api_and_fallback():
