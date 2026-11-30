@@ -56,7 +56,7 @@ from urllib.parse import urlparse
 
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
-from rootbot.core.models import VoiceMember
+from rootbot.core.models import Channel, Message, VoiceMember
 from rootbot.errors import (
     PluginError,
     PluginNotLoadedError,
@@ -87,6 +87,7 @@ if TYPE_CHECKING:
     from rootbot.settings import CommunitySettings
 
 __all__ = [
+    "MAX_VOICE_CHANNEL_SCAN",
     "PLUGIN_API_VERSION",
     "Plugin",
     "PluginContext",
@@ -105,6 +106,12 @@ log = get_logger("rootbot.plugins")
 # signatures changed, attribution semantics changed. Additive,
 # optional members and new error types do not bump it.
 PLUGIN_API_VERSION = 1
+
+# The bound on VoiceFacade.find_member's scan (pre-release item 3):
+# a follow-me lookup checks at most this many voice channels in a
+# community, so its cost stays proportional to a constant, not to
+# however many voice channels a community happens to have.
+MAX_VOICE_CHANNEL_SCAN = 64
 
 # A plugin name is a slug: lowercase letters and digits in segments
 # joined by single hyphens or underscores ("music", "mod-tools",
@@ -780,12 +787,33 @@ class VoiceConnection:
             )
 
 
+def _community_channels(bot: Any, community_id: str) -> list[Channel] | None:
+    """A community's channels as Channel objects, or None if unknown.
+
+    The Bot's local view stores Channel objects after discovery,
+    but hand-built compositions (and tests) may store raw dicts;
+    both spellings are normalised here, the same way
+    Bot.get_channel normalises them.
+    """
+    info = bot.communities.get(community_id)
+    if info is None:
+        return None
+    channels: list[Channel] = []
+    for raw in info.get("channels", []):
+        channel = Channel.from_dict(raw) if isinstance(raw, dict) else raw
+        if isinstance(channel, Channel):
+            channels.append(channel)
+    return channels
+
+
 class VoiceFacade:
     """A plugin's voice entry point: ``ctx.voice`` (Std §4).
 
     Bound to one plugin. Joining is scoped and exclusive: a
     community has exactly ONE voice connection across all plugins,
-    and a plugin disabled in a community cannot join there.
+    and a plugin disabled in a community cannot join there. The
+    facade also answers presence: :meth:`members` for one known
+    channel, :meth:`find_member` for a whole community.
     """
 
     def __init__(self, bot: Any, record: _PluginRecord) -> None:
@@ -874,15 +902,58 @@ class VoiceFacade:
         """The members currently in a voice channel."""
         return self._bot._voice_members(community_id, channel_id)
 
+    async def find_member(self, community_id: str, user_id: str) -> VoiceMember | None:
+        """Find a user in a community's voice channels.
+
+        Scans the community's voice channels in channel order and
+        returns the user's VoiceMember from the first channel that
+        contains them, or None when they are in no voice channel
+        (or the community is unknown). This is the follow-me
+        lookup: it answers "which voice channel is this user in?"
+        where :meth:`members` answers for one known channel.
+
+        The scan is BOUNDED: at most ``MAX_VOICE_CHANNEL_SCAN``
+        voice channels are checked per call; a community with
+        more logs a warning, and the result covers only the
+        scanned prefix. The cost is one presence read per scanned
+        channel. A channel whose presence read fails is logged
+        and skipped, so one broken channel cannot hide a user
+        sitting in another.
+        """
+        channels = _community_channels(self._bot, community_id) or []
+        voice_channels = [ch for ch in channels if ch.type == 4]
+        if len(voice_channels) > MAX_VOICE_CHANNEL_SCAN:
+            log.warning(
+                f"serve: find_member in community {community_id!r} "
+                f"scans only the first {MAX_VOICE_CHANNEL_SCAN} of "
+                f"{len(voice_channels)} voice channels"
+            )
+            voice_channels = voice_channels[:MAX_VOICE_CHANNEL_SCAN]
+        for channel in voice_channels:
+            try:
+                members = self._bot._voice_members(community_id, channel.id)
+            except Exception as e:
+                log.info(
+                    f"serve: find_member presence read for channel "
+                    f"{channel.id!r} in community {community_id!r} "
+                    f"failed: {e!r}"
+                )
+                continue
+            for member in members:
+                if member.user_id == user_id:
+                    return member
+        return None
+
 
 class _SentMessageLog:
-    """The bounded record of message ids one plugin sent (Std §4).
+    """The bounded record of message ids one plugin owns (Std §4).
 
-    ``ctx.edit`` may only edit messages the same plugin sent, so
-    the context records the id of every message its ``send``
-    returns, per container, capped at ``MAX_PER_CONTAINER`` most
-    recent ids: older ids are evicted, and editing an evicted id
-    returns False like any foreign id. The record is in memory
+    ``ctx.edit`` and ``ctx.pin`` may only act on messages the same
+    plugin owns, so the context records the id of every message
+    its ``send`` returns, and every id ``adopt_recent_messages``
+    adopts, per container, capped at ``MAX_PER_CONTAINER`` most
+    recent ids: older ids are evicted, and acting on an evicted
+    id returns False like any foreign id. The record is in memory
     only: it does not persist across restarts, and it is dropped
     when the plugin unloads.
     """
@@ -924,8 +995,13 @@ class PluginContext:
     - registration: :meth:`command`, :meth:`event`, :meth:`on`,
       :meth:`before_dispatch`, :meth:`after_dispatch`, :meth:`use`
       (mirroring the Bot's own registration methods);
-    - :meth:`send` for outbound messages, and :meth:`edit` for
-      editing this plugin's own sent messages;
+    - :meth:`send` for outbound messages, and :meth:`edit` /
+      :meth:`pin` for editing and pinning this plugin's own
+      messages (the ownership contract is on those methods);
+    - :meth:`adopt_recent_messages` for recovering this plugin's
+      own earlier messages (the restart case), :attr:`self_id`
+      for the bot account's user id, and :meth:`channels` for a
+      community's channel list;
     - :attr:`voice`, the plugin's voice facade (join, play, leave);
     - :meth:`settings` for per-community settings (read-only);
     - :attr:`storage`, the plugin's private key-value namespace;
@@ -983,6 +1059,43 @@ class PluginContext:
         if facade is None:
             facade = self._voice_facade = VoiceFacade(self._bot, self._record)
         return facade
+
+    @property
+    def self_id(self) -> str:
+        """The bot account's own user id.
+
+        Timing contract: the value exists once the bot's session
+        is established (after login, when the Bot has started);
+        accessing it before that raises RuntimeError naming the
+        cause. Plugins use it to recognise their own messages and
+        members without holding the Bot. Synchronous and local.
+        """
+        self_id = self._bot.self_id
+        if self_id is None:
+            raise RuntimeError(
+                "the bot's session is not established yet: self_id "
+                "is available once the Bot has started"
+            )
+        return self_id
+
+    def channels(self, community_id: str) -> tuple[Channel, ...]:
+        """A community's channels, as a read-only tuple.
+
+        A snapshot of the Bot's local view at call time: plugins
+        must not mutate the result (a tuple of frozen Channel
+        objects) or rely on it staying current; call again for a
+        fresher view. Voice channels carry type 4. Synchronous
+        and local. An unknown community returns an empty tuple
+        and is logged.
+        """
+        channels = _community_channels(self._bot, community_id)
+        if channels is None:
+            self.logger.warning(
+                f"plugin {self.name}: channels requested for "
+                f"unknown community {community_id}"
+            )
+            return ()
+        return tuple(channels)
 
     @overload
     def command(self, name: HandlerFn) -> HandlerFn: ...
@@ -1084,7 +1197,8 @@ class PluginContext:
         a plugin's output is treated exactly like the bot's own.
         Returns the message id when one is known, else None. A
         known id is recorded (bounded, in memory only) so
-        :meth:`edit` can later edit this plugin's own message.
+        :meth:`edit` and :meth:`pin` can later act on this
+        plugin's own message.
         """
         message_id = await self._bot.say(container_id, text)
         if message_id is not None:
@@ -1094,16 +1208,18 @@ class PluginContext:
     async def edit(self, container_id: str, message_id: str, text: str) -> bool:
         """Edit a message this plugin itself sent; say if it landed.
 
-        Scoped, like everything on this context: only message ids
-        this plugin received from its own :meth:`send` calls can
-        be edited. The record of sent ids is bounded (the last 100
-        per container; older ids are evicted) and in memory only:
-        it does NOT persist across restarts, and it is dropped when
-        the plugin unloads, so a message sent before a restart can
-        never be edited through a later context. An unknown or
-        foreign id, an id from a community where this plugin is
-        disabled, and an edit the API rejects all return False and
-        are logged; they never raise.
+        Ownership contract: a plugin may edit only messages it
+        owns — ids its own :meth:`send` calls returned this
+        session, plus its own earlier messages recorded through
+        :meth:`adopt_recent_messages`. The record of owned ids is
+        bounded (the last 100 per container; older ids are
+        evicted) and in memory only: it does not persist across
+        restarts and is dropped when the plugin unloads, so a
+        message sent before a restart becomes editable again only
+        by adopting it (see :meth:`adopt_recent_messages`). An
+        unknown or foreign id, an id from a community where this
+        plugin is disabled, and an edit the API rejects all
+        return False and are logged; they never raise.
 
         The edit itself goes through the same outbound safety as
         :meth:`send` (mention guard, the configured length limit;
@@ -1185,6 +1301,98 @@ class PluginContext:
             self._edits.pop(key, None)
             if not pending.future.done():
                 pending.future.set_result(result)
+
+    async def adopt_recent_messages(
+        self, container_id: str, limit: int = 50
+    ) -> list[Message]:
+        """This plugin's own recent messages in a container, adopted.
+
+        Returns the bot account's own messages among the
+        container's recent history (author == :attr:`self_id`),
+        newest first, up to ``limit``. Messages from other
+        authors are never returned and never adopted.
+
+        Every returned id is ADOPTED into this plugin's editable
+        set, exactly as if the plugin had sent it this session:
+        :meth:`edit` and :meth:`pin` accept adopted ids. That is
+        what makes the restart case work: a message the bot sent
+        in an earlier process is invisible to the in-memory sent
+        record until the plugin adopts it here. Adoption is
+        bounded by the same per-container record cap as
+        :meth:`send` (the last 100 ids; older ones are evicted).
+
+        With no chat watcher there is nothing to fetch: an empty
+        list is returned and the gap is logged. A fetch the API
+        rejects propagates to the caller, as the dashboard fetch
+        this replaces did: a caller that treats history as
+        optional must catch it. Before the bot's session is
+        established, the RuntimeError from :attr:`self_id`
+        propagates: own messages cannot be recognised without
+        knowing the bot's own id.
+        """
+        watcher = self._bot.watcher
+        if watcher is None:
+            self.logger.warning(
+                f"plugin {self.name}: adopt_recent_messages for "
+                f"{container_id} skipped: the bot has no chat watcher"
+            )
+            return []
+        own_id = self.self_id
+        fetched = watcher.fetch(container_id, limit)
+        own: list[Message] = []
+        for raw in fetched:
+            message = raw if isinstance(raw, Message) else Message.from_dict(raw)
+            if message.user_id != own_id:
+                continue
+            own.append(message)
+            self._record.sent_messages.add(container_id, message.id)
+        return own
+
+    async def pin(self, container_id: str, message_id: str) -> bool:
+        """Pin a message this plugin owns; say if it landed.
+
+        Ownership contract (shared with :meth:`edit`): a plugin
+        may pin only messages it owns — messages its own
+        :meth:`send` returned this session, plus its own earlier
+        messages recorded through :meth:`adopt_recent_messages`.
+        The record is the same bounded, in-memory one ``edit``
+        uses (the last 100 ids per container, dropped on unload).
+        An unknown or foreign id, an id from a community where
+        this plugin is disabled, a missing chat watcher, and a
+        pin the API rejects all return False and are logged; they
+        never raise.
+        """
+        if not self._record.sent_messages.knows(container_id, message_id):
+            self.logger.warning(
+                f"plugin {self.name}: pin refused: message "
+                f"{message_id} in {container_id} was not sent by "
+                f"this plugin (or its id has been evicted, or it "
+                f"was never adopted)"
+            )
+            return False
+        community_id = self._bot.container_map().get(container_id)
+        if community_id is not None and (
+            self.name in self._bot.settings_for(community_id).disabled_plugins
+        ):
+            self.logger.warning(
+                f"plugin {self.name}: pin refused: the plugin is "
+                f"disabled in community {community_id}"
+            )
+            return False
+        watcher = self._bot.watcher
+        if watcher is None:
+            self.logger.warning(
+                f"plugin {self.name}: pin of {message_id} skipped: "
+                f"the bot has no chat watcher"
+            )
+            return False
+        try:
+            return bool(watcher.pin(container_id, message_id))
+        except Exception as e:
+            self.logger.warning(
+                f"plugin {self.name}: pin of message {message_id} failed: {e!r}"
+            )
+            return False
 
     def settings(self, community_id: str | None) -> CommunitySettings:
         """A community's settings (prefix, disabled sets, overrides).
