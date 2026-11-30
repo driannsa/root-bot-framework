@@ -8,13 +8,13 @@ import sys
 import time
 from urllib.parse import urlparse
 
+from examples.musicbot.music import Lavalink, clean_query, youtube_id
+from rootbot.adapters.root.client import RetryPolicy, RootApi
 from rootbot.config import BotConfig, load_token
 from rootbot.core.bot import Bot
-from rootbot.core.client import RetryPolicy, RootApi
 from rootbot.core.models import Message
 from rootbot.diagnostics import SetupError
 from rootbot.errors import TokenMissingError, VoicePlaybackError
-from rootbot.music import Lavalink, clean_query, youtube_id
 from rootbot.voice.player import Player as _BasePlayer
 from rootbot.voice.session import (
     FinishReason,

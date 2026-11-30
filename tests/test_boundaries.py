@@ -17,40 +17,29 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 PUBLIC_MODULES = [
     "rootbot",
-    "rootbot.bot",
-    "rootbot.cache",
-    "rootbot.client",
+    "rootbot.adapters.root.client",
     "rootbot.clock",
+    "rootbot.community_settings",
     "rootbot.config",
-    "rootbot.converters",
+    "rootbot.core.bot",
+    "rootbot.core.cache",
+    "rootbot.core.converters",
+    "rootbot.core.middleware",
+    "rootbot.core.models",
+    "rootbot.core.plugins",
+    "rootbot.core.text",
     "rootbot.deprecation",
     "rootbot.diagnostics",
     "rootbot.errors",
     "rootbot.logging",
-    "rootbot.middleware",
-    "rootbot.models",
-    "rootbot.music",
-    "rootbot.plugins",
-    "rootbot.settings",
     "rootbot.testing",
-    "rootbot.text",
-    "rootbot.voice",
-    "rootbot.voiceio",
+    "rootbot.voice.player",
+    "rootbot.voice.session",
 ]
-PRIVATE_MODULES = {"rootbot.core.wire", "rootbot.core.chat", "rootbot.voice.fetch"}
-
-# The restructure grouped the implementation under rootbot.core/ and
-# rootbot.voice/; the historical flat paths remain as compatibility
-# shims exposing the same __all__. Examples may use either spelling of
-# a public module, so the scan canonicalises the new spellings to the
-# public entries above.
-MODULE_ALIASES = {
-    "rootbot.core.bot": "rootbot.bot",
-    "rootbot.core.cache": "rootbot.cache",
-    "rootbot.core.client": "rootbot.client",
-    "rootbot.core.models": "rootbot.models",
-    "rootbot.voice.player": "rootbot.voice",
-    "rootbot.voice.session": "rootbot.voiceio",
+PRIVATE_MODULES = {
+    "rootbot.adapters.root.wire",
+    "rootbot.adapters.root.chat",
+    "rootbot.voice.fetch",
 }
 
 
@@ -73,9 +62,9 @@ def test_examples_use_only_public_api():
                                 f"{path}:{node.lineno} imports private {alias.name}"
                             )
                             continue
-                        module_name = MODULE_ALIASES.get(
-                            alias.name, ".".join(alias.name.split(".")[:2])
-                        )
+                        module_name = alias.name
+                        while module_name not in public and "." in module_name:
+                            module_name = module_name.rsplit(".", 1)[0]
                         if module_name not in public:
                             problems.append(
                                 f"{path}:{node.lineno} imports non-public {alias.name}"
@@ -88,7 +77,7 @@ def test_examples_use_only_public_api():
                         f"{path}:{node.lineno} imports private {node.module}"
                     )
                 else:
-                    canonical = MODULE_ALIASES.get(node.module, node.module)
+                    canonical = node.module
                     if canonical not in public:
                         problems.append(
                             f"{path}:{node.lineno} imports non-public {node.module}"
@@ -167,7 +156,7 @@ def test_examples_do_not_touch_framework_privates():
 
 def test_bot_core_does_not_import_wire():
     tree = ast.parse(
-        (REPO_ROOT / "rootbot" / "core" / "bot.py").read_text(encoding="utf-8")
+        (REPO_ROOT / "src" / "rootbot" / "core" / "bot.py").read_text(encoding="utf-8")
     )
     offenders = []
     for node in ast.walk(tree):
@@ -181,7 +170,7 @@ def test_bot_core_does_not_import_wire():
             and "wire" in node.module.split(".")
         ):
             offenders.append(node.module)
-    assert not offenders, f"rootbot/core/bot.py imports wire directly: {offenders}"
+    assert not offenders, f"src/rootbot/core/bot.py imports wire directly: {offenders}"
 
 
 def current_surface():
@@ -268,7 +257,7 @@ def test_public_api_snapshot():
 )
 def test_standalone_suite_check_counts(script, expected_line):
     result = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "tests" / script)],
+        [sys.executable, str(REPO_ROOT / "tests" / "contracts" / script)],
         capture_output=True,
         text=True,
         timeout=120,
