@@ -43,6 +43,7 @@ EXPECTED_KEYS = [
     "plugin_requires_framework_mismatch",
     "community_container_unset",
     "voice_join_refused",
+    "lavalink_password_unconfigured",
 ]
 
 MESSAGE_CONTENT = {
@@ -59,12 +60,13 @@ MESSAGE_CONTENT = {
     "RB-E011": "requires_framework",
     "RB-E012": "community_id",
     "RB-E013": "refused",
+    "RB-E014": "LAVALINK_PASSWORD",
 }
 
 
 def test_error_table_ids_are_sequential_and_stable():
     assert [entry.id for entry in SETUP_ERRORS] == [
-        f"RB-E{number:03d}" for number in range(1, 14)
+        f"RB-E{number:03d}" for number in range(1, 15)
     ]
     assert [entry.key for entry in SETUP_ERRORS] == EXPECTED_KEYS
 
