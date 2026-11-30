@@ -247,9 +247,9 @@ YouTube/Lavalink helpers.
 | --- | --- |
 | `youtube_id(url)` | Extract a video id from `youtu.be`, `watch`, `shorts`, `embed`, and `live` URLs, or `None`. |
 | `info_track(track)` | Normalise a Lavalink track object → a `Track` model (`duration` in ms), or `None` when it has no URI. |
-| `Lavalink(base_url="http://127.0.0.1:2333", password=None, password_file="/root/lavalink/PASSWORD.txt")` | Client for one Lavalink server. |
-| `Lavalink.from_env()` | Build from `LAVALINK_BASE` / `LAVALINK_PASSWORD_FILE` environment variables. |
-| `password()` | Resolve the server password: constructor value → `LAVALINK_PASSWORD` env → password file → `""`. |
+| `Lavalink(base_url="http://127.0.0.1:2333", password=None, password_file=None)` | Client for one Lavalink server. |
+| `Lavalink.from_env()` | Build from `LAVALINK_BASE` / `LAVALINK_PASSWORD_FILE` environment variables; raises `SetupError` RB-E014 when no password is configured. |
+| `password()` | Resolve the server password: constructor value → `LAVALINK_PASSWORD` env → password file → `SetupError` RB-E014 (no default file). |
 | `available()` | True when a password resolved, i.e. Lavalink playback is usable. |
 | `fetch(identifier)` | `GET /v4/loadtracks?identifier=…` with the password header → parsed JSON. |
 | `resolve(query)` | Resolve a URL, video id, or search terms (terms become `ytsearch:`) → `(kind, tracks)` where kind is `"track"`, `"search"`, `"playlist"`, or `None`; tracks are `Track` models. Pasted Root link markup is unwrapped first (`clean_query`). |

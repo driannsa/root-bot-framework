@@ -36,8 +36,10 @@ tail -50 <lavalink_dir>/lavalink.log
 ```
 
 If `/v4/info` fails, Lavalink is down or the password the bot reads
-(`LAVALINK_PASSWORD`, else `PASSWORD.txt`) doesn't match
-`application.yml`. If Lavalink is up but tracks won't load, the YouTube
+(`LAVALINK_PASSWORD`, else the file named by `LAVALINK_PASSWORD_FILE`)
+doesn't match `application.yml`. If neither variable is set at all,
+the bot refuses to start with RB-E014; there is no default password
+file. If Lavalink is up but tracks won't load, the YouTube
 side is the problem, see the next two sections.
 
 ## Why not just yt-dlp? (bot-check and SABR background)

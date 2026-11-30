@@ -59,8 +59,10 @@ Copy `deploy/lavalink/application.yml.template` to `application.yml`
 next to the jar and set:
 
 - `lavalink.server.password`, the server password. Also save it to
-  `PASSWORD.txt` (mode `600`) in the same folder; the bot reads it from
-  there when `LAVALINK_PASSWORD` is not set.
+  `PASSWORD.txt` (mode `600`) in the same folder, and point
+  `LAVALINK_PASSWORD_FILE` in the bot's `.env` at that file (there is
+  no default path); the bot reads it from there when
+  `LAVALINK_PASSWORD` is not set.
 - `plugins.youtube.oauth.refreshToken`, after the device-code step
   below.
 - The client ladder is already set in the template:

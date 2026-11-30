@@ -16,8 +16,10 @@ REST API and streams audio from `GET /youtube/stream/<videoId>`.
   clone https://github.com/lavalink-devs/youtube-source, checkout that
   commit, `./gradlew :plugin:jar`, copy the jar into `plugins/`.
 - `application.yml`, copy from `application.yml.template`, set the server
-  password (also save it to `PASSWORD.txt`, mode 600, in the same folder -
-  the bot reads it from there when `LAVALINK_PASSWORD` is not set).
+  password (also save it to `PASSWORD.txt`, mode 600, in the same folder,
+  and point `LAVALINK_PASSWORD_FILE` in the bot's `.env` at that file -
+  there is no default path; the bot reads it from there when
+  `LAVALINK_PASSWORD` is not set).
 - `lavalink.service` (in ../systemd) runs it; `start-lavalink.sh` is the
   manual equivalent.
 
