@@ -234,6 +234,194 @@ def test_allow_private_hosts_exempts_but_still_pins():
     asyncio.run(scenario())
 
 
+# --- Hard-deny layer (never exempted by allow_private_hosts) ----------
+
+METADATA = ipaddress.ip_address("169.254.169.254")
+ECS_METADATA = ipaddress.ip_address("169.254.170.2")
+AZURE_WIRESERVER = ipaddress.ip_address("168.63.129.16")
+ALIBABA_METADATA = ipaddress.ip_address("100.100.100.200")
+EC2_METADATA_V6 = ipaddress.ip_address("fd00:ec2::254")
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "169.254.169.254",
+        "169.254.170.2",
+        "168.63.129.16",  # public Azure wireserver: no range covers it
+        "100.100.100.200",
+        "[fd00:ec2::254]",
+        "[fe80::1]",
+        "[::ffff:169.254.169.254]",  # IPv4-mapped metadata
+        "[2002:a9fe:a9fe::]",  # 6to4 embedding the metadata address
+        "[64:ff9b::a9fe:a9fe]",  # NAT64 embedding the metadata address
+    ],
+)
+def test_hard_deny_literals_blocked_by_default(host):
+    with pytest.raises(VoiceUrlRejectedError, match="hard-denied"):
+        validate_url_syntax(f"http://{host}/x.mp3", POLICY)
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "169.254.169.254",
+        "169.254.170.2",
+        "168.63.129.16",
+        "100.100.100.200",
+        "[fd00:ec2::254]",
+        "[fe80::1]",
+        "[::ffff:169.254.169.254]",
+    ],
+)
+def test_hard_deny_literals_blocked_even_when_allowlisted(host):
+    # The allowlist names the literal host itself; the hard-deny
+    # layer is consulted first and still refuses.
+    bare = host.strip("[]")
+    policy = FetchPolicy(allow_private_hosts=frozenset({bare}))
+    with pytest.raises(VoiceUrlRejectedError, match="hard-denied"):
+        validate_url_syntax(f"http://{host}/x.mp3", policy)
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        METADATA,
+        ECS_METADATA,
+        AZURE_WIRESERVER,
+        ALIBABA_METADATA,
+        EC2_METADATA_V6,
+        ipaddress.ip_address("169.254.1.1"),  # any link-local, not just .169.254
+        ipaddress.ip_address("fe80::5"),
+        ipaddress.ip_address("::ffff:169.254.169.254"),
+        ipaddress.ip_address("2002:a9fe:a9fe::"),  # 6to4 -> metadata
+        ipaddress.ip_address("64:ff9b::a9fe:a9fe"),  # NAT64 -> metadata
+    ],
+)
+def test_hard_deny_resolution_blocked_even_when_allowlisted(address):
+    async def scenario():
+        policy = FetchPolicy(allow_private_hosts=frozenset({HOST}))
+        resolver = _resolver({HOST: [address]})
+        with pytest.raises(VoiceUrlRejectedError, match="hard-denied"):
+            await validate_url(URL, policy, resolver)
+
+    asyncio.run(scenario())
+
+
+def test_hard_deny_one_bad_address_refuses_whole_resolution():
+    async def scenario():
+        policy = FetchPolicy(allow_private_hosts=frozenset({HOST}))
+        resolver = _resolver({HOST: [PRIVATE, METADATA]})
+        with pytest.raises(VoiceUrlRejectedError, match="hard-denied"):
+            await validate_url(URL, policy, resolver)
+
+    asyncio.run(scenario())
+
+
+def test_allow_private_hosts_still_exempts_ordinary_private():
+    # The exemption itself keeps working for addresses that are
+    # merely private (the hard-deny layer is not a blanket ban).
+    async def scenario():
+        policy = FetchPolicy(allow_private_hosts=frozenset({HOST, "192.168.1.1"}))
+        resolver = _resolver({HOST: [ipaddress.ip_address("192.168.1.1")]})
+        target = await validate_url(URL, policy, resolver)
+        assert target.addresses == (ipaddress.ip_address("192.168.1.1"),)
+        literal = validate_url_syntax("http://192.168.1.1/x.mp3", policy)
+        assert literal.addresses == (ipaddress.ip_address("192.168.1.1"),)
+
+    asyncio.run(scenario())
+
+
+# --- DNS timeout and resolution concurrency ----------------------------
+
+
+def test_dns_timeout_hanging_resolver():
+    async def scenario():
+        async def hang(host):
+            await asyncio.sleep(30)
+            return [PUBLIC]
+
+        policy = FetchPolicy(dns_timeout=0.2)
+        with pytest.raises(VoicePlaybackError, match="DNS timeout") as excinfo:
+            await validate_url(URL, policy, hang)
+        # The fetcher's own error type, not a raw TimeoutError.
+        assert not isinstance(excinfo.value, TimeoutError)
+
+    asyncio.run(scenario())
+
+
+def test_dns_timeout_slow_resolver_and_fast_enough_resolver():
+    async def scenario():
+        async def slow(host):
+            await asyncio.sleep(1.0)
+            return [PUBLIC]
+
+        with pytest.raises(VoicePlaybackError, match="DNS timeout"):
+            await validate_url(URL, FetchPolicy(dns_timeout=0.2), slow)
+
+        async def quick(host):
+            await asyncio.sleep(0.05)
+            return [PUBLIC]
+
+        target = await validate_url(URL, FetchPolicy(dns_timeout=2.0), quick)
+        assert target.addresses == (PUBLIC,)
+
+    asyncio.run(scenario())
+
+
+def test_dns_timeout_on_redirect_hop():
+    # The first hop resolves and redirects; the redirect target's
+    # resolver hangs and must be cut off by the same DNS timeout,
+    # mid-playback-setup, as a fetch error on the UrlFetch.
+    async def scenario():
+        async def resolver(host):
+            if host == "other.example":
+                await asyncio.sleep(30)
+            return [PUBLIC]
+
+        policy = FetchPolicy(dns_timeout=0.3)
+        transport = FakeTransport()
+        fetch, chunks, sink = _fetch(transport, policy=policy, resolver=resolver)
+        task = asyncio.ensure_future(fetch.run(sink))
+        await transport.read_request()
+        transport.respond(
+            b"HTTP/1.1 302 Found\r\n"
+            b"Location: http://other.example/x.mp3\r\n"
+            b"Content-Length: 0\r\n\r\n"
+        )
+        await asyncio.wait_for(task, 5)
+        assert isinstance(fetch.error, VoicePlaybackError)
+        assert "DNS timeout" in str(fetch.error)
+        # Only the first hop was ever connected to.
+        assert len(transport.calls) == 1
+        transport.close_server()
+
+    asyncio.run(scenario())
+
+
+def test_resolution_concurrency_is_capped():
+    async def scenario():
+        inflight = 0
+        peak = 0
+
+        async def resolver(host):
+            nonlocal inflight, peak
+            inflight += 1
+            peak = max(peak, inflight)
+            await asyncio.sleep(0.1)
+            inflight -= 1
+            return [PUBLIC]
+
+        hosts = [f"h{i}.example" for i in range(10)]
+        targets = await asyncio.gather(
+            *(validate_url(f"http://{host}/x.mp3", POLICY, resolver) for host in hosts)
+        )
+        assert all(t.addresses == (PUBLIC,) for t in targets)
+        assert peak <= 4
+
+    asyncio.run(scenario())
+
+
 # --- Fetcher over a scripted socketpair server -------------------------
 
 
@@ -728,6 +916,513 @@ def test_fetch_pipe_aclose_cancels_mid_stream():
         rest = await asyncio.wait_for(transport.server_reader.read(), 5)
         assert rest == b""  # server saw the client go away
         reader.close()
+        transport.close_server()
+
+    asyncio.run(scenario())
+
+
+# --- Pinned-address fallback -------------------------------------------
+
+PUBLIC2 = ipaddress.ip_address("93.184.216.35")
+
+
+def test_fetch_falls_back_to_second_pinned_address():
+    # One resolution pins two addresses; the first refuses the
+    # connect and the second serves. The resolver is consulted
+    # exactly once: the fallback walks the pinned set, it never
+    # re-resolves.
+    async def scenario():
+        transport = FakeTransport()
+        attempts = []
+        real_connector = transport.connector
+
+        async def flaky(
+            address,
+            port,
+            *,
+            tls,
+            server_hostname,
+            timeout,  # noqa: ASYNC109
+        ):
+            attempts.append(str(address))
+            if len(attempts) == 1:
+                raise OSError("connection refused")
+            return await real_connector(
+                address,
+                port,
+                tls=tls,
+                server_hostname=server_hostname,
+                timeout=timeout,
+            )
+
+        resolver = _resolver({HOST: [PUBLIC, PUBLIC2]})
+        fetch = UrlFetch(URL, POLICY, resolver=resolver, connector=flaky)
+        chunks = []
+
+        async def sink(data):
+            chunks.append(data)
+
+        task = asyncio.ensure_future(fetch.run(sink))
+        await transport.read_request()
+        transport.respond(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+        transport.close_server()
+        await task
+        assert fetch.error is None
+        assert b"".join(chunks) == b"ok"
+        assert attempts == ["93.184.216.34", "93.184.216.35"]
+        assert resolver.calls == [HOST]
+
+    asyncio.run(scenario())
+
+
+def test_fetch_all_pinned_addresses_fail():
+    async def scenario():
+        async def refused(
+            address,
+            port,
+            *,
+            tls,
+            server_hostname,
+            timeout,  # noqa: ASYNC109
+        ):
+            raise OSError("connection refused")
+
+        resolver = _resolver({HOST: [PUBLIC, PUBLIC2]})
+        fetch = UrlFetch(URL, POLICY, resolver=resolver, connector=refused)
+        chunks = []
+
+        async def sink(data):
+            chunks.append(data)
+
+        await fetch.run(sink)
+        assert isinstance(fetch.error, VoicePlaybackError)
+        assert "could not connect" in str(fetch.error)
+        assert chunks == []
+
+    asyncio.run(scenario())
+
+
+# --- Parser and transport edge branches ---------------------------------
+
+
+def _serve_one(response, url=URL, policy=POLICY):
+    """Run one fetch against a one-shot scripted response."""
+
+    async def scenario():
+        transport = FakeTransport()
+        fetch, chunks, sink = _fetch(transport, url=url, policy=policy)
+        task = asyncio.ensure_future(fetch.run(sink))
+        request = await transport.read_request()
+        if response is not None:
+            transport.respond(response)
+        transport.close_server()
+        await asyncio.wait_for(task, 5)
+        return fetch, chunks, request
+
+    return asyncio.run(scenario())
+
+
+def test_fetch_malformed_status_line():
+    fetch, chunks, _ = _serve_one(b"GARBAGE IN HERE\r\n\r\n")
+    assert isinstance(fetch.error, VoicePlaybackError)
+    assert "malformed status line" in str(fetch.error)
+
+
+def test_fetch_non_numeric_status():
+    fetch, chunks, _ = _serve_one(b"HTTP/1.1 ABC Weird\r\n\r\n")
+    assert isinstance(fetch.error, VoicePlaybackError)
+    assert "malformed status line" in str(fetch.error)
+
+
+def test_fetch_close_without_response():
+    fetch, chunks, _ = _serve_one(None)
+    assert isinstance(fetch.error, VoicePlaybackError)
+    assert "without a response" in str(fetch.error)
+
+
+def test_fetch_close_mid_headers():
+    fetch, chunks, _ = _serve_one(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n")
+    assert isinstance(fetch.error, VoicePlaybackError)
+    assert "mid-headers" in str(fetch.error)
+
+
+def test_fetch_malformed_header_line():
+    fetch, chunks, _ = _serve_one(b"HTTP/1.1 200 OK\r\nNoColonHere\r\n\r\n")
+    assert isinstance(fetch.error, VoicePlaybackError)
+    assert "malformed header" in str(fetch.error)
+
+
+def test_fetch_conflicting_content_length():
+    fetch, chunks, _ = _serve_one(
+        b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\nhello!"
+    )
+    assert isinstance(fetch.error, VoicePlaybackError)
+    assert "conflicting Content-Length" in str(fetch.error)
+
+
+def test_fetch_repeated_same_content_length_ok():
+    fetch, chunks, _ = _serve_one(
+        b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\nhello"
+    )
+    assert fetch.error is None
+    assert b"".join(chunks) == b"hello"
+
+
+def test_fetch_invalid_content_length():
+    fetch, chunks, _ = _serve_one(
+        b"HTTP/1.1 200 OK\r\nContent-Length: abc\r\n\r\nhello"
+    )
+    assert isinstance(fetch.error, VoicePlaybackError)
+    assert "invalid Content-Length" in str(fetch.error)
+
+
+def test_fetch_negative_content_length():
+    fetch, chunks, _ = _serve_one(b"HTTP/1.1 200 OK\r\nContent-Length: -5\r\n\r\nhello")
+    assert isinstance(fetch.error, VoicePlaybackError)
+    assert "negative Content-Length" in str(fetch.error)
+
+
+def test_fetch_overlong_status_line():
+    fetch, chunks, _ = _serve_one(b"HTTP/1.1 200 " + b"x" * 9000 + b"\r\n\r\n")
+    assert isinstance(fetch.error, VoicePlaybackError)
+    assert "over-long status line" in str(fetch.error)
+
+
+def test_fetch_line_over_reader_limit():
+    # A header line past the transport's own buffer limit (the
+    # fake transport's is 1 MiB) makes readline raise ValueError;
+    # the parser reports it in its own words, not the transport's.
+    fetch, chunks, _ = _serve_one(
+        b"HTTP/1.1 200 OK\r\nX-Huge: " + b"z" * 1_100_000 + b"\r\n\r\n"
+    )
+    assert isinstance(fetch.error, VoicePlaybackError)
+    assert "parser limit" in str(fetch.error)
+
+
+def test_fetch_redirect_without_location():
+    fetch, chunks, _ = _serve_one(b"HTTP/1.1 302 Found\r\nContent-Length: 0\r\n\r\n")
+    assert isinstance(fetch.error, VoicePlaybackError)
+    assert "without a Location" in str(fetch.error)
+
+
+def test_fetch_unsupported_transfer_encoding():
+    fetch, chunks, _ = _serve_one(
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\n\r\nabc"
+    )
+    assert isinstance(fetch.error, VoicePlaybackError)
+    assert "only chunked is supported" in str(fetch.error)
+
+
+def test_fetch_chunked_malformed_size():
+    fetch, chunks, _ = _serve_one(
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\nabc\r\n"
+    )
+    assert isinstance(fetch.error, VoicePlaybackError)
+    assert "malformed chunk size" in str(fetch.error)
+
+
+def test_fetch_chunked_truncated_chunk():
+    fetch, chunks, _ = _serve_one(
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nab"
+    )
+    assert isinstance(fetch.error, VoicePlaybackError)
+    assert "truncated chunk" in str(fetch.error)
+
+
+def test_fetch_chunked_bad_ending():
+    fetch, chunks, _ = _serve_one(
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nabXX0\r\n\r\n"
+    )
+    assert isinstance(fetch.error, VoicePlaybackError)
+    assert "malformed chunk ending" in str(fetch.error)
+
+
+def test_fetch_chunked_close_mid_chunk_size():
+    fetch, chunks, _ = _serve_one(
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+    )
+    assert isinstance(fetch.error, VoicePlaybackError)
+    assert "mid-chunk" in str(fetch.error)
+
+
+def test_fetch_chunked_too_many_trailers():
+    trailers = b"".join(b"X-T-%d: v\r\n" % i for i in range(101))
+    fetch, chunks, _ = _serve_one(
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n"
+        + trailers
+        + b"\r\n"
+    )
+    assert isinstance(fetch.error, VoicePlaybackError)
+    assert "trailer" in str(fetch.error)
+
+
+def test_fetch_chunked_close_mid_trailers():
+    fetch, chunks, _ = _serve_one(
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nX-T: v\r\n"
+    )
+    assert isinstance(fetch.error, VoicePlaybackError)
+    assert "mid-trailers" in str(fetch.error)
+
+
+def test_fetch_query_and_nondefault_port_in_request():
+    async def scenario():
+        policy = FetchPolicy(ports=frozenset({8080}))
+        transport = FakeTransport()
+        fetch, chunks, sink = _fetch(
+            transport, url=f"http://{HOST}:8080/song.mp3?token=1", policy=policy
+        )
+        task = asyncio.ensure_future(fetch.run(sink))
+        request = await transport.read_request()
+        assert request.startswith(b"GET /song.mp3?token=1 HTTP/1.1\r\n")
+        assert b"Host: media.example:8080\r\n" in request
+        transport.respond(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+        transport.close_server()
+        await task
+        assert fetch.error is None
+
+    asyncio.run(scenario())
+
+
+def test_fetch_sink_failure_is_wrapped_with_host_only():
+    async def scenario():
+        transport = FakeTransport()
+        fetch, chunks, sink = _fetch(transport)
+
+        async def bad_sink(data):
+            raise RuntimeError("consumer exploded")
+
+        task = asyncio.ensure_future(fetch.run(bad_sink))
+        await transport.read_request()
+        transport.respond(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello")
+        await asyncio.wait_for(task, 5)
+        assert isinstance(fetch.error, VoicePlaybackError)
+        assert "media.example" in str(fetch.error)
+        transport.close_server()
+
+    asyncio.run(scenario())
+
+
+def test_validate_url_resolver_playback_error_passthrough():
+    async def scenario():
+        async def picky(host):
+            raise VoiceUrlRejectedError("resolver says no")
+
+        with pytest.raises(VoiceUrlRejectedError, match="resolver says no"):
+            await validate_url(URL, POLICY, picky)
+
+    asyncio.run(scenario())
+
+
+def test_fetch_policy_from_config():
+    from rootbot.config import BotConfig
+
+    policy = FetchPolicy.from_config(
+        BotConfig(
+            allow_private_hosts=["NAS.lan.", "nas.lan"],
+            voice_url_ports=[443],
+            voice_url_max_bytes=1234,
+            voice_url_connect_timeout=3.0,
+            voice_url_idle_timeout=4.0,
+            voice_url_dns_timeout=2.5,
+        )
+    )
+    assert policy.allow_private_hosts == frozenset({"nas.lan"})
+    assert policy.ports == frozenset({443})
+    assert policy.max_bytes == 1234
+    assert policy.connect_timeout == 3.0
+    assert policy.idle_timeout == 4.0
+    assert policy.dns_timeout == 2.5
+
+
+def test_default_resolver_dedupes_and_skips_non_text():
+    # The default resolver goes through the running loop's
+    # getaddrinfo; patch that one method on the loop instance to
+    # script its answers (no real DNS in tests).
+    async def scenario():
+        from rootbot.voice.fetch import _default_resolver
+
+        loop = asyncio.get_running_loop()
+        infos = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", (b"10.0.0.1", 0)),
+            (
+                socket.AF_INET6,
+                socket.SOCK_STREAM,
+                6,
+                "",
+                ("2606:4700:4700::1111", 0, 0, 0),
+            ),
+        ]
+
+        async def fake_getaddrinfo(host, port, **kwargs):
+            assert host == "media.example"
+            return infos
+
+        loop.getaddrinfo = fake_getaddrinfo  # type: ignore[method-assign]
+        try:
+            addresses = await _default_resolver("media.example")
+        finally:
+            del loop.getaddrinfo
+        assert addresses == [
+            ipaddress.ip_address("93.184.216.34"),
+            ipaddress.ip_address("2606:4700:4700::1111"),
+        ]
+
+    asyncio.run(scenario())
+
+
+def test_default_connector_passes_connect_kwargs(monkeypatch):
+    # The default connector is exercised with asyncio.open_connection
+    # patched out: what is asserted is the wiring (pinned address,
+    # timeout bound, TLS context + server_hostname for https).
+    async def scenario():
+        from rootbot.voice import fetch as fetch_module
+
+        seen = {}
+
+        async def fake_open_connection(host, port, **kwargs):
+            seen.update(host=host, port=port, kwargs=kwargs)
+            return ("reader", "writer")
+
+        monkeypatch.setattr(asyncio, "open_connection", fake_open_connection)
+        reader, writer = await fetch_module._default_connector(
+            PUBLIC, 443, tls=True, server_hostname=HOST, timeout=3.0
+        )
+        assert (reader, writer) == ("reader", "writer")
+        assert seen["host"] == "93.184.216.34"
+        assert seen["port"] == 443
+        assert seen["kwargs"]["server_hostname"] == HOST
+        assert "ssl" in seen["kwargs"]
+
+        seen.clear()
+        await fetch_module._default_connector(
+            PUBLIC, 80, tls=False, server_hostname=HOST, timeout=3.0
+        )
+        assert "ssl" not in seen["kwargs"]
+        assert "server_hostname" not in seen["kwargs"]
+
+    asyncio.run(scenario())
+
+
+def test_fetch_pipe_consumer_gone_marks_fetch():
+    # ffmpeg's side of the pipe goes away before the body arrives:
+    # the pump's write fails, the fetch is marked consumer-gone,
+    # and that is not recorded as a fetch error.
+    async def scenario():
+        transport = FakeTransport()
+        resolver = _resolver({HOST: [PUBLIC]})
+        fetch = UrlFetch(URL, POLICY, resolver=resolver, connector=transport.connector)
+        pipe = FetchPipe(fetch)
+        reader = pipe.start()
+        await transport.read_request()
+        reader.close()  # the consumer is gone before any byte flows
+        transport.respond(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabcde")
+        assert pipe.task is not None
+        await asyncio.wait_for(pipe.task, 5)
+        assert fetch.consumer_gone is True
+        assert fetch.error is None
+        await pipe.aclose()
+        transport.close_server()
+
+    asyncio.run(scenario())
+
+
+def test_fetch_pipe_aclose_without_start():
+    async def scenario():
+        fetch = UrlFetch(URL, POLICY, resolver=_resolver({HOST: [PUBLIC]}))
+        pipe = FetchPipe(fetch)
+        await pipe.aclose()  # never started: a no-op, not an error
+        await pipe._pump()  # no write end was ever installed
+
+    asyncio.run(scenario())
+
+
+# --- Validator leftovers -------------------------------------------------
+
+
+def test_blocked_reason_not_global_fallback():
+    # 2001:2::/48 (benchmarking) is non-global in the ipaddress
+    # tables but in no explicit blocked range: the is_global half
+    # of the rule is what refuses it.
+    with pytest.raises(VoiceUrlRejectedError, match="not a public"):
+        validate_url_syntax("http://[2001:2::1]/x.mp3", POLICY)
+
+
+def test_parse_ip_literal_rejects_bad_spellings():
+    assert parse_ip_literal("0x") is None  # hex prefix, no digits
+    assert parse_ip_literal("08") is None  # invalid octal
+    assert parse_ip_literal("1.2.3.9999") is None  # last part too wide
+    assert parse_ip_literal("300.1.1.1") is None  # leading part > 255
+
+
+def test_url_without_host_rejected():
+    with pytest.raises(VoiceUrlRejectedError, match="no host"):
+        validate_url_syntax("http:///x.mp3", POLICY)
+
+
+def test_url_bad_port_rejected():
+    with pytest.raises(VoiceUrlRejectedError, match="bad port"):
+        validate_url_syntax("http://example.com:99999/x.mp3", POLICY)
+
+
+def test_trailing_dot_host_normalised():
+    target = validate_url_syntax("http://example.com./x.mp3", POLICY)
+    assert target.host == "example.com"
+
+
+def test_validate_url_literal_never_resolves():
+    async def scenario():
+        resolver = _resolver({})
+        target = await validate_url("http://8.8.8.8/x.mp3", POLICY, resolver)
+        assert target.addresses == (ipaddress.ip_address("8.8.8.8"),)
+        assert resolver.calls == []
+
+    asyncio.run(scenario())
+
+
+def test_fetch_silent_server_readline_idle_timeout():
+    # The server accepts and says nothing at all: the bound that
+    # fires is the readline (status line) idle timeout.
+    async def scenario():
+        policy = FetchPolicy(idle_timeout=0.3, connect_timeout=2.0)
+        transport = FakeTransport()
+        fetch, chunks, sink = _fetch(transport, policy=policy)
+        task = asyncio.ensure_future(fetch.run(sink))
+        await transport.read_request()
+        await asyncio.wait_for(task, 5)
+        assert isinstance(fetch.error, VoicePlaybackError)
+        assert "idle timeout" in str(fetch.error)
+        transport.close_server()
+
+    asyncio.run(scenario())
+
+
+def test_fetch_chunked_ending_cut_short():
+    # One byte of the two-byte chunk ending, then EOF: the
+    # readexactly reports the connection closed mid-body.
+    fetch, chunks, _ = _serve_one(
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r"
+    )
+    assert isinstance(fetch.error, VoicePlaybackError)
+    assert "mid-body" in str(fetch.error)
+
+
+def test_fetch_chunked_ending_stalls():
+    # The chunk data arrives and the ending never does: the
+    # readexactly idle timeout fires.
+    async def scenario():
+        policy = FetchPolicy(idle_timeout=0.3, connect_timeout=2.0)
+        transport = FakeTransport()
+        fetch, chunks, sink = _fetch(transport, policy=policy)
+        task = asyncio.ensure_future(fetch.run(sink))
+        await transport.read_request()
+        transport.respond(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab"
+        )
+        await asyncio.wait_for(task, 5)
+        assert isinstance(fetch.error, VoicePlaybackError)
+        assert "idle timeout" in str(fetch.error)
         transport.close_server()
 
     asyncio.run(scenario())

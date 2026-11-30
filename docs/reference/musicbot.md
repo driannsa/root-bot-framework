@@ -14,7 +14,7 @@ bot replies in the same channel. While the bot is playing, see the
 
 | Command | What it does |
 | --- | --- |
-| `!play <url or search>` | Play or queue a track. URLs and search terms both go through Lavalink. See below. |
+| `!play <url or search>` | Play or queue a track. Search terms and YouTube URLs resolve through Lavalink; a direct URL plays through the framework fetcher (and only when the operator enabled it). See below. |
 | `!pause` | Pause playback, preserving position exactly. |
 | `!resume` | Resume a paused track. |
 | `!skip` | Stop the current track and move to the next queued one. |
@@ -34,10 +34,18 @@ bot replies in the same channel. While the bot is playing, see the
 
 ## `!play` in detail
 
-- **A YouTube URL** (watch, `youtu.be`, shorts, embed, live) or any
-  direct URL is resolved through Lavalink and queued. If nothing is
+- **A YouTube URL** (watch, `youtu.be`, shorts, embed, live) is
+  resolved through Lavalink and queued. If nothing is
   playing, playback starts immediately; otherwise the bot confirms with
   `Queued #n: <title>`.
+- **A direct URL** (any other host) is refused unless the operator
+  enabled `allow_direct_urls`. When enabled, its track info is
+  resolved through Lavalink like everything else, but playback
+  itself goes through the framework's validating fetcher
+  (`rootbot.voice.fetch`), never through Lavalink or yt-dlp: the
+  URL is resolved once, checked, pinned and fetched by the
+  framework, and a URL the fetcher rejects does not play. See
+  "Which path guards what" in the plugin guide.
 - **A playlist URL** enqueues *every* track and confirms with
   `Queued playlist: N tracks`.
 - **Search terms** return the top 5 Lavalink results as a picker:

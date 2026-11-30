@@ -33,8 +33,9 @@ for the engineering standard this codebase is reviewed against.
   access from server IPs is bot-checked, which is why the
   sidecar and a burner Google account exist. What you fetch
   and play is your responsibility.
-- **Live streams are not supported.** The playback URL fetcher
-  rejects playlists (HLS/DASH), so live streams do not play.
+- **Live streams are not supported.** The direct-URL fetcher
+  rejects playlists (HLS/DASH) and the provider routes cannot
+  play live streams either, so live streams do not play.
   Whether and how live support should work is an open,
   undecided question; ordinary tracks and recorded streams are
   unaffected.

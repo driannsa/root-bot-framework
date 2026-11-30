@@ -6,6 +6,14 @@ lavalink:
     password: "CHANGE_ME_LAVALINK_PASSWORD"
     sources:
       youtube: false
+      # The http source would let anyone who can reach this
+      # Lavalink fetch arbitrary URLs through it (an SSRF relay
+      # on the host's network), and the local source would let
+      # them play files off the host's disk. The bot never uses
+      # either: provider tracks come from the youtube plugin,
+      # and direct URLs go through the framework's own fetcher.
+      http: false
+      local: false
   plugins:
     - dependency: "dev.lavalink.youtube:youtube-plugin:e41dd95f8bd134b51e75080fb28cc805fecb431a"
       snapshot: true
