@@ -67,6 +67,26 @@ jobs:
             echo "::error title=Test failure::$line"
           done
           exit "$status"
+      - name: Fetcher coverage (rootbot.voice.fetch)
+        # The URL fetcher is a security boundary, so its line
+        # coverage is reported on its own: a drop must be visible
+        # in the job summary instead of drowning in the
+        # whole-package figure. Reporting only: the package floor
+        # in the step above is unchanged and still gates the job
+        # (this step's subset run inherits the same fail_under
+        # from pyproject.toml, applied to the fetcher alone).
+        run: |
+          set +e
+          pytest tests/test_urlfetch.py tests/test_prerelease1.py tests/test_ssrf_followup.py --cov=rootbot.voice.fetch --cov-report=term 2>&1 | tee /tmp/fetch-cov.txt
+          status=${PIPESTATUS[0]}
+          {
+            echo "## Fetcher coverage (rootbot/voice/fetch.py)"
+            echo ""
+            echo '```text'
+            grep -E "rootbot/voice/fetch.py|TOTAL" /tmp/fetch-cov.txt || tail -n 5 /tmp/fetch-cov.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
   windows-voice-pipe:
     # The URL fetcher and the fetch-and-pipe voice path on Windows:
     # the platform-specific risks are the socketpair transport and
