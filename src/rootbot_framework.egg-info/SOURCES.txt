@@ -16,6 +16,11 @@ src/rootbot/adapters/root/__init__.py
 src/rootbot/adapters/root/chat.py
 src/rootbot/adapters/root/client.py
 src/rootbot/adapters/root/wire.py
+src/rootbot/cli/__init__.py
+src/rootbot/cli/__main__.py
+src/rootbot/cli/doctor.py
+src/rootbot/cli/new.py
+src/rootbot/cli/serve.py
 src/rootbot/core/__init__.py
 src/rootbot/core/bot.py
 src/rootbot/core/cache.py
@@ -31,6 +36,7 @@ src/rootbot/voice/session.py
 src/rootbot_framework.egg-info/PKG-INFO
 src/rootbot_framework.egg-info/SOURCES.txt
 src/rootbot_framework.egg-info/dependency_links.txt
+src/rootbot_framework.egg-info/entry_points.txt
 src/rootbot_framework.egg-info/requires.txt
 src/rootbot_framework.egg-info/top_level.txt
 tests/test_boundaries.py

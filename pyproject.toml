@@ -16,6 +16,9 @@ authors = [{ name = "driannsa" }]
 # range parser.
 dependencies = ["packaging>=23"]
 
+[project.scripts]
+rootbot = "rootbot.cli:main"
+
 [project.optional-dependencies]
 voice = ["livekit==1.3.0"]
 music = ["livekit==1.3.0", "yt-dlp"]
@@ -54,6 +57,8 @@ select = ["E", "F", "I", "B", "UP", "ASYNC", "SIM", "RUF", "S", "T20", "PT", "C4
 # Bot.run() is a console entry point: printing the startup failure as one
 # clear line (instead of a traceback) is its documented behaviour.
 "src/rootbot/core/bot.py" = ["T201"]
+# The CLI's prints are its user interface, like the examples'.
+"src/rootbot/cli/*.py" = ["T201"]
 # TOKEN_HINT is a help string, not a credential.
 "src/rootbot/config.py" = ["S105"]
 # Lavalink access is the module's job: it opens its own API URLs and spawns

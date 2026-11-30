@@ -1,0 +1,2 @@
+[console_scripts]
+rootbot = rootbot.cli:main
