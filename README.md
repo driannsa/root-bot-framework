@@ -201,8 +201,12 @@ as the discovery fallback seed. `communities`, fallback list of
 
 ## Honest limits
 
-- Root's Terms of Use ban reverse engineering and automated use. A
-  bot-user account can be banned; use a throwaway alt with nothing paid
+- Root's Terms of Use (effective February 19, 2026) do not permit
+  reverse engineering of the Service (Section 2.2) or the use of a
+  robot, spider, or other automated device to monitor or copy the
+  Service (Section 2.5). Root may suspend access without notice
+  (Section 1.3) or terminate it immediately (Section 13). A bot-user
+  account can be banned; use a throwaway alt with nothing paid
   attached, and never your main account.
 - Bearer token lifetime is unknown (hours at least). When it dies the log
   fills with poll errors; recapture and replace `ROOT_TOKEN`.

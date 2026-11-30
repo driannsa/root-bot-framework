@@ -13,7 +13,7 @@ actions:
     type: secondary
 features:
   - title: No paid bot slot
-    details: Root sells bot/app slots as paid "Cores". This framework skips the app store entirely. The bot is a regular user account driven over the same API the desktop client uses.
+    details: No app store, no separate bot slot. The bot is a regular user account driven over the same API the desktop client uses.
   - title: Token auth, like Discord
     details: One captured Bearer token is the whole login. The framework speaks grpc-web to api.rootapp.com with hand-rolled protobuf, no SDK, no browser, no client process.
   - title: Real voice via LiveKit
@@ -24,7 +24,7 @@ features:
     details: Queue, search picker, playlists, smart shuffle, autoplay, loop modes, follow-me voice joins, and TUI text cards, built only on the public library API, to show what the framework can do.
   - title: Multi-community by default
     details: The bot discovers every community the account belongs to (ListMine), watches all their channels, rescans every 60 seconds, and follows each command author into their own voice channel.
-footer: Use a throwaway alt account only, Root's Terms of Use ban automated use. See the Limits page. Unofficial project, not affiliated with Root Communications, Inc.
+footer: Use a throwaway alt account only; Root's Terms of Use do not permit automated use of the Service (Section 2.5). See the Limits page. Unofficial project, not affiliated with Root Communications, Inc.
 ---
 
 <div class="term-card">

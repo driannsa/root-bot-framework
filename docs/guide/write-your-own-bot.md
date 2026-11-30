@@ -13,8 +13,8 @@ Lavalink.
 ## 1. Get a token
 
 A Root bot is a normal user account driven headlessly, authenticated
-by its Bearer token. Use a **throwaway alt account** (Root's terms ban
-automated use; never your main). Capture the token once by following
+by its Bearer token. Use a **throwaway alt account** (Root's Terms of Use do not permit
+automated use, Section 2.5; never your main). Capture the token once by following
 [Token Capture](./token-capture), about two minutes with Proxifier +
 mitmproxy.
 

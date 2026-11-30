@@ -1,6 +1,6 @@
 ---
 title: "Limits and Risks: RootBot"
-description: "The honest limits of running a Root user account as a bot: Terms of Use and ban risk, unknown token lifetime, plain-text chat only, and one global queue."
+description: "The honest limits of running a Root user account as a bot: what the Terms of Use do not permit, unknown token lifetime, plain-text chat only, and one global queue."
 ---
 
 # Limits
@@ -8,14 +8,19 @@ description: "The honest limits of running a Root user account as a bot: Terms o
 Honest constraints of running a user account as a bot. Read this before
 deploying anywhere you care about.
 
-## Root's Terms of Use ban this
+## Root's Terms of Use do not permit this
 
-Root's Terms of Use prohibit both reverse engineering the service and
-robot/spider/automated use. A bot-user account is a self-bot equivalent
-and can be banned. Consequences and mitigations:
+Root's Terms of Use (effective February 19, 2026) do not permit
+reverse engineering of the Service (Section 2.2) or the use of a
+robot, spider, or other automated device to monitor or copy the
+Service (Section 2.5). Root may suspend access temporarily and
+without notice (Section 1.3), or terminate your permission to use
+the Service immediately and without prior notice (Section 13). A
+bot-user account is a self-bot equivalent and can be banned.
+Consequences and mitigations:
 
-- Use a **throwaway alt account only**, with nothing paid attached, no
-  Cores, no purchases, nothing you would miss.
+- Use a **throwaway alt account only**, with nothing paid attached,
+  no purchases, nothing you would miss.
 - Never run the framework on your main account.
 - Ban risk is real and permanent; treat the account as disposable.
 

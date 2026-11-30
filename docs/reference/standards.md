@@ -74,7 +74,8 @@ the adapter:
   (tested), typed errors, and opt-in payload logging for re-mapping.
 - **Hosting.** A VPS with systemd (`Restart=on-failure`) plus the
   Lavalink sidecar for the music example; see the deployment guide.
-- **Terms of service.** Root's ToU ban reverse engineering and
-  automated use. The discipline this forces: the bot account is a
+- **Terms of service.** Root's Terms of Use do not permit reverse
+  engineering (Section 2.2) or automated use (Section 2.5) of the
+  Service. The discipline this forces: the bot account is a
   **throwaway alt with nothing paid attached**, never a main account.
   Ban risk is real and accepted knowingly.
