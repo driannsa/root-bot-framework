@@ -100,7 +100,8 @@ class Lavalink:
             return env
         if self.password_file:
             try:
-                value = open(self.password_file).read().strip()
+                with open(self.password_file) as f:
+                    value = f.read().strip()
             except OSError:
                 return None
             if value:
