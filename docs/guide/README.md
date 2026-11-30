@@ -13,7 +13,7 @@ sidecar that fetches YouTube audio, and deployment to a Linux VPS.
 
 | You need | Why |
 | --- | --- |
-| A Root **alt account** | The bot *is* this account. Throwaway, nothing paid attached, Root's ToS ban automated use, so ban risk is real. Never your main. See [Limits](/guide/limits). |
+| A Root **alt account** | The bot *is* this account. Throwaway, nothing paid attached, Root's Terms of Use do not permit automated use (Section 2.5), so ban risk is real. Never your main. See [Limits](/guide/limits). |
 | A Windows PC with the Root client | Only for the one-time token capture, signed in as the alt. |
 | A Linux VPS (Ubuntu) | Runs the bot and Lavalink. Python 3.11+, ffmpeg, Java 17+, curl (the deploy script installs what is missing). Direct internet egress, LiveKit media does not survive a proxied-only sandbox. |
 | A **burner Google account** | For the Lavalink YouTube OAuth step. Never your main Google account; Google may terminate accounts used this way. |
