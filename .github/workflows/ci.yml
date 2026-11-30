@@ -31,6 +31,8 @@ jobs:
         run: ruff check src/rootbot examples tests
       - name: Mypy (strict, config in pyproject.toml)
         run: mypy src/rootbot/
+      - name: Import layering (import-linter, contracts in pyproject.toml)
+        run: lint-imports
       - name: Install ffmpeg
         # The runner image has no ffmpeg, and the voice tests spawn a
         # real one; that absence failed run #16 on every leg. Tests

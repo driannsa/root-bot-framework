@@ -21,7 +21,7 @@ voice = ["livekit==1.3.0"]
 music = ["livekit==1.3.0", "yt-dlp"]
 # Tool versions are pinned exactly: CI run #16 was undiagnosable for a
 # day partly because the tool set drifted with the runner image.
-dev = ["mypy==2.4.1", "ruff==0.17.6", "pytest", "pytest-cov", "pytest-socket", "pytest-randomly", "pip-audit==2.10.1"]
+dev = ["mypy==2.4.1", "ruff==0.17.6", "pytest", "pytest-cov", "pytest-socket", "pytest-randomly", "pip-audit==2.10.1", "import-linter==2.17"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -97,3 +97,44 @@ source = ["rootbot"]
 # Ratchet: this number may only go up.
 fail_under = 84
 
+[tool.importlinter]
+root_package = "rootbot"
+
+# Layering contracts (restructure v2, ADR-012). The graph they
+# encode: adapters and voice sit below the core hub; core.models
+# is a leaf every layer may use; the package root re-exports the
+# public surface and is out of scope for layering (its edges are
+# ignored where they would create false chains).
+[[tool.importlinter.contracts]]
+name = "Adapters never import the bot or the plugin system"
+type = "forbidden"
+source_modules = ["rootbot.adapters"]
+forbidden_modules = ["rootbot.core.bot", "rootbot.core.plugins"]
+
+[[tool.importlinter.contracts]]
+name = "Voice never imports the bot, the plugin system or adapters"
+type = "forbidden"
+source_modules = ["rootbot.voice"]
+forbidden_modules = [
+    "rootbot.core.bot",
+    "rootbot.core.plugins",
+    "rootbot.adapters",
+]
+# rootbot.config reads the package root for the version string;
+# that back-edge is not a layering violation.
+ignore_imports = ["rootbot.config -> rootbot"]
+
+[[tool.importlinter.contracts]]
+name = "Core imports adapters only through the recorded exceptions"
+type = "forbidden"
+source_modules = ["rootbot.core"]
+forbidden_modules = ["rootbot.adapters"]
+# ADR-012 known exceptions: core.bot constructs the Root adapter
+# directly (follow-up task: inject the adapter). The package
+# root's re-export of the client is the public surface, not a
+# layering edge.
+ignore_imports = [
+    "rootbot.core.bot -> rootbot.adapters.root.client",
+    "rootbot.core.bot -> rootbot.adapters.root.chat",
+    "rootbot -> rootbot.adapters.root.client",
+]
