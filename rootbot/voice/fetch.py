@@ -458,9 +458,21 @@ async def _timeout(seconds: float) -> AsyncIterator[None]:
         async with tm:
             yield
     except BaseException as e:
-        if tm.expired() and type(e).__name__ == "CancelledError":
+        if tm.expired() and _is_cancellation(e):
             raise TimeoutError(f"timed out after {seconds}s") from None
         raise
+
+
+def _is_cancellation(exc: BaseException) -> bool:
+    """True for a task cancellation, whichever class raised it.
+
+    Companion to :func:`_timeout`: where two
+    ``asyncio.exceptions.CancelledError`` classes exist in one
+    process, an ``except asyncio.CancelledError`` (or a
+    ``contextlib.suppress`` of it) can silently miss a cancellation
+    raised as the other class, so the check is by name.
+    """
+    return type(exc).__name__ == "CancelledError"
 
 
 async def _default_resolver(host: str) -> list[IPAddress]:
@@ -978,6 +990,9 @@ class FetchPipe:
     async def aclose(self) -> None:
         if self.task is not None and not self.task.done():
             self.task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
+            try:
                 await self.task
+            except BaseException as e:
+                if not _is_cancellation(e):
+                    raise
         self._close_write()
