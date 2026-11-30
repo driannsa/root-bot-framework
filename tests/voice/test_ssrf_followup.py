@@ -19,9 +19,9 @@ import re
 import sys
 import types
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(
-    0, os.path.join(os.path.dirname(__file__), "..", "examples", "musicbot")
+    0, os.path.join(os.path.dirname(__file__), "..", "..", "examples", "musicbot")
 )
 sys.modules.setdefault("livekit", types.ModuleType("livekit"))
 sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
@@ -32,7 +32,7 @@ import rootbot.voice.player as player_module
 from rootbot.errors import VoiceUrlRejectedError
 from rootbot.voice.fetch import FetchPolicy
 
-REPO_ROOT = os.path.join(os.path.dirname(__file__), "..")
+REPO_ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 
 
 def _bare_serve_player():
@@ -170,7 +170,7 @@ _FFMPEG_ARGV = re.compile(r'\[\s*"ffmpeg"')
 
 def test_single_ffmpeg_construction_site():
     sites = []
-    for root in ("rootbot", "examples"):
+    for root in ("src/rootbot", "examples"):
         for dirpath, _dirs, files in os.walk(os.path.join(REPO_ROOT, root)):
             for name in files:
                 if not name.endswith(".py"):
@@ -184,7 +184,7 @@ def test_single_ffmpeg_construction_site():
                         + ":"
                         + str(text.count("\n", 0, match.start()) + 1)
                     )
-    assert sites == ["rootbot/voice/player.py:47"], (
+    assert sites == ["src/rootbot/voice/player.py:47"], (
         "ffmpeg argv must be constructed exactly once, in "
         "pipe_to_pcm_args; found: " + ", ".join(sites)
     )

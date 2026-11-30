@@ -5,13 +5,13 @@ import types
 
 sys.modules.setdefault("livekit", types.ModuleType("livekit"))
 sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from examples.musicbot import musicbot as bot_module
 from examples.musicbot.musicbot import ServeBot, progress_bar, smart_shuffle
-from rootbot.core import wire
-from rootbot.core.chat import ChatWatcher
-from rootbot.core.client import RootApi
+from rootbot.adapters.root import wire
+from rootbot.adapters.root.chat import ChatWatcher
+from rootbot.adapters.root.client import RootApi
 from rootbot.testing import FakeVoiceBackend
 
 CA = "aaaaaaaa-1111-4111-8111-111111111111"
@@ -835,7 +835,7 @@ def test_dashboard_throttle():
 
 
 def test_clean_query_root_links():
-    from rootbot.music import Lavalink, clean_query, youtube_id
+    from examples.musicbot.music import Lavalink, clean_query, youtube_id
 
     wrapped = "[https://youtu.be/EvyCnYHYwXk?si=YWajey27H7EUC8p2](root://external/0)"
     check(
@@ -998,7 +998,7 @@ def test_stop_never_resumes():
 
 
 def test_open_stream_passes_seek():
-    from rootbot.music import Lavalink
+    from examples.musicbot.music import Lavalink
 
     class SeekPlayer:
         def __init__(self):

@@ -21,11 +21,11 @@ from pathlib import Path
 
 import pytest
 
+from examples.musicbot.music import Lavalink
 from rootbot.diagnostics import SetupError
-from rootbot.music import Lavalink
 
 CANARY = "canary-lavalink-password-7f3a9"
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture(autouse=True)
@@ -128,7 +128,8 @@ _STUB_LIVEKIT = (
 
 
 def test_example_imports_with_no_lavalink_environment():
-    # Importing the example (and rootbot.music) must succeed
+    # Importing the example (and examples.musicbot.music) must
+    # succeed
     # with no Lavalink environment at all: the client is built
     # at startup, not at import.
     result = subprocess.run(
@@ -136,7 +137,7 @@ def test_example_imports_with_no_lavalink_environment():
             sys.executable,
             "-c",
             _STUB_LIVEKIT
-            + "import rootbot.music\n"
+            + "import examples.musicbot.music\n"
             + "import examples.musicbot.musicbot as m\n"
             + "assert m.lavalink is None\n",
         ],

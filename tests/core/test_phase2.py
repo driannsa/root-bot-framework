@@ -16,12 +16,12 @@ import pytest
 
 sys.modules.setdefault("livekit", types.ModuleType("livekit"))
 sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
-import rootbot.core.client as client_module
+import rootbot.adapters.root.client as client_module
+from rootbot.adapters.root import wire
+from rootbot.adapters.root.client import RootApi, _parse_message
 from rootbot.config import BotConfig, SecretStr, load_config, load_token
-from rootbot.core import wire
-from rootbot.core.client import RootApi, _parse_message
 from rootbot.core.models import Channel, Message
 from rootbot.errors import (
     APIError,
@@ -82,8 +82,8 @@ def test_core_modules_do_not_import_wire():
     import ast
     from pathlib import Path
 
-    root = Path(__file__).resolve().parent.parent
-    for rel in ("rootbot/core/bot.py", "examples/echobot/echobot.py"):
+    root = Path(__file__).resolve().parent.parent.parent
+    for rel in ("src/rootbot/core/bot.py", "examples/echobot/echobot.py"):
         tree = ast.parse((root / rel).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             names = []
@@ -91,9 +91,13 @@ def test_core_modules_do_not_import_wire():
                 names.append(node.module)
             elif isinstance(node, ast.Import):
                 names.extend(a.name for a in node.names)
-            assert not any(
-                n in ("rootbot.wire", "rootbot.core.wire", "wire") for n in names
-            ), rel
+            wire_names = (
+                "rootbot.wire",
+                "rootbot.core.wire",
+                "rootbot.adapters.root.wire",
+                "wire",
+            )
+            assert not any(n in wire_names for n in names), rel
 
 
 # --- T2.2: typed, validated configuration ---

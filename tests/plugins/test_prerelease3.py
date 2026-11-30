@@ -19,15 +19,15 @@ import types
 
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.modules.setdefault("livekit", types.ModuleType("livekit"))
 sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
 
+from rootbot.community_settings import CommunitySettings
 from rootbot.config import BotConfig
 from rootbot.core.bot import Bot
 from rootbot.core.models import Channel
-from rootbot.plugins import MAX_VOICE_CHANNEL_SCAN
-from rootbot.settings import CommunitySettings
+from rootbot.core.plugins import MAX_VOICE_CHANNEL_SCAN
 from rootbot.testing import (
     FakeClock,
     FakeRootApi,

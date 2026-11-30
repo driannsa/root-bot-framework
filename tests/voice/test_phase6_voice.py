@@ -17,10 +17,11 @@ import types
 
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.modules.setdefault("livekit", types.ModuleType("livekit"))
 sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
 
+from rootbot.community_settings import CommunitySettings
 from rootbot.config import BotConfig
 from rootbot.core.bot import Bot
 from rootbot.errors import (
@@ -31,7 +32,6 @@ from rootbot.errors import (
     VoicePlaybackError,
     VoiceUrlRejectedError,
 )
-from rootbot.settings import CommunitySettings
 from rootbot.testing import FakeClock, FakePlayer, FakeRootApi, fake_voice_member
 from rootbot.voice.fetch import FetchPipe, FetchPolicy, UrlFetch
 from rootbot.voice.player import pipe_to_pcm_args

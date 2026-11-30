@@ -22,8 +22,10 @@ sys.modules.setdefault("livekit", types.ModuleType("livekit"))
 sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
 
 from rootbot import PLUGIN_API_VERSION
+from rootbot.community_settings import CommunitySettings
 from rootbot.config import BotConfig
 from rootbot.core.bot import Bot
+from rootbot.core.plugins import PluginState
 from rootbot.errors import (
     ConfigError,
     PluginConflictError,
@@ -34,8 +36,6 @@ from rootbot.errors import (
     PluginTimeoutError,
     PluginVersionError,
 )
-from rootbot.plugins import PluginState
-from rootbot.settings import CommunitySettings
 from rootbot.testing import (
     FakeRootApi,
     fake_channel,
@@ -1380,7 +1380,7 @@ import contextlib
 import logging
 
 from examples.musicbot.musicbot import HELP_TEXT
-from rootbot.plugins import check_framework_specifier
+from rootbot.core.plugins import check_framework_specifier
 
 
 def _collect_plugin_log(name):

@@ -20,15 +20,15 @@ import pytest
 
 sys.modules.setdefault("livekit", types.ModuleType("livekit"))
 sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
+import rootbot.adapters.root.client as client_module
 import rootbot.config as config_module
-import rootbot.core.client as client_module
+from rootbot.adapters.root import wire
+from rootbot.adapters.root.client import RetryPolicy, RootApi
 from rootbot.clock import CallableClock, SystemClock
 from rootbot.config import BotConfig
-from rootbot.core import wire
 from rootbot.core.bot import Bot
-from rootbot.core.client import RetryPolicy, RootApi
 from rootbot.errors import AuthError, NetworkError, TokenMissingError
 from rootbot.logging import RedactingFormatter, register_secret
 from rootbot.testing import (

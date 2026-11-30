@@ -17,8 +17,8 @@ sys.modules.setdefault("livekit", types.ModuleType("livekit"))
 sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
 
 from rootbot.config import BotConfig
-from rootbot.converters import convert
 from rootbot.core.bot import Bot
+from rootbot.core.converters import convert
 from rootbot.errors import ConversionError
 from rootbot.testing import (
     FakeClock,
@@ -360,7 +360,7 @@ def test_middleware_error_is_contained_by_dispatch():
 
 def test_permission_middleware_allows_and_denies():
     async def scenario():
-        from rootbot.middleware import permission_middleware
+        from rootbot.core.middleware import permission_middleware
 
         bot, _api = wired_bot()
         ran = []
@@ -411,7 +411,7 @@ def test_dispatch_updates_cache_and_fetch_channel_falls_back():
 
 
 def test_sanitize_mentions_neutralizes_mass_tokens_only():
-    from rootbot.text import sanitize_mentions
+    from rootbot.core.text import sanitize_mentions
 
     assert sanitize_mentions("hey @everyone look") == "hey @\u200beveryone look"
     assert sanitize_mentions("@HERE") == "@\u200bHERE"
@@ -421,7 +421,7 @@ def test_sanitize_mentions_neutralizes_mass_tokens_only():
 
 
 def test_paginate_pages_are_bounded_and_numbered():
-    from rootbot.text import paginate
+    from rootbot.core.text import paginate
 
     text = "\n".join(f"line {i}" for i in range(60))
     pages = paginate(text, limit=100)
@@ -583,7 +583,7 @@ def test_ask_timeout_raises_wait_timeout():
 def test_settings_defaults_are_byte_identical():
     async def scenario():
         bot, _api = wired_bot()
-        from rootbot.settings import CommunitySettings
+        from rootbot.community_settings import CommunitySettings
 
         assert bot.settings_for(CA) == CommunitySettings()
         assert bot.effective_prefix(CA) == "!"
@@ -602,7 +602,7 @@ def test_settings_defaults_are_byte_identical():
 def test_settings_prefix_override_routes():
     async def scenario():
         bot, _api = wired_bot()
-        from rootbot.settings import CommunitySettings
+        from rootbot.community_settings import CommunitySettings
 
         bot.set_settings(CA, CommunitySettings(prefix="?"))
         ran = []
@@ -624,7 +624,7 @@ def test_settings_prefix_override_routes():
 def test_settings_disabled_command_refused_with_reply():
     async def scenario():
         bot, _api = wired_bot()
-        from rootbot.settings import CommunitySettings
+        from rootbot.community_settings import CommunitySettings
 
         bot.set_settings(CA, CommunitySettings(disabled_commands=frozenset({"ping"})))
         ran = []
@@ -650,7 +650,7 @@ def test_settings_disabled_command_refused_with_reply():
 def test_json_store_round_trip_and_corrupt_file(tmp_path, caplog):
     import logging
 
-    from rootbot.settings import CommunitySettings, JsonSettingsStore
+    from rootbot.community_settings import CommunitySettings, JsonSettingsStore
 
     path = tmp_path / "settings.json"
     store = JsonSettingsStore(str(path))
@@ -677,7 +677,7 @@ def test_bot_with_settings_file_persists_across_instances(tmp_path):
     async def scenario():
         path = str(tmp_path / "settings.json")
         bot, _api = wired_bot(settings_file=path)
-        from rootbot.settings import CommunitySettings
+        from rootbot.community_settings import CommunitySettings
 
         bot.set_settings(CA, CommunitySettings(prefix="?"))
         bot2, _api2 = wired_bot(settings_file=path)

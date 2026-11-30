@@ -8,15 +8,17 @@ import urllib.error
 
 sys.modules.setdefault("livekit", types.ModuleType("livekit"))
 sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
+from rootbot.adapters.root import wire
+from rootbot.adapters.root.client import RetryPolicy, RootApi
 from rootbot.config import BotConfig, load_config
-from rootbot.converters import convert, parse_duration, parse_int
-from rootbot.core import wire
 from rootbot.core.bot import Bot
 from rootbot.core.cache import EntityCache
-from rootbot.core.client import RetryPolicy, RootApi
+from rootbot.core.converters import convert, parse_duration, parse_int
+from rootbot.core.middleware import logging_middleware, rate_limit_middleware
 from rootbot.core.models import Member, Role, User
+from rootbot.core.text import split_message
 from rootbot.errors import (
     APIError,
     AuthError,
@@ -26,7 +28,6 @@ from rootbot.errors import (
     TokenMissingError,
 )
 from rootbot.logging import RedactionFilter, redact, register_secret
-from rootbot.middleware import logging_middleware, rate_limit_middleware
 from rootbot.testing import (
     FakeClock,
     FakeRootApi,
@@ -35,7 +36,6 @@ from rootbot.testing import (
     fake_message,
     fake_voice_member,
 )
-from rootbot.text import split_message
 
 CA = "aaaaaaaa-1111-4111-8111-111111111111"
 TA = "aaaaaaaa-5555-4555-8555-555555555555"
@@ -346,7 +346,7 @@ class _FakeResponse:
 
 
 def test_client_retries():
-    import rootbot.core.client as client_module
+    import rootbot.adapters.root.client as client_module
 
     body = wire.grpc_frame(b"payload")
     attempts = {"n": 0}
@@ -526,7 +526,7 @@ def test_fake_api_end_to_end():
 
     async def go():
         bot.communities, _src = bot.discover()
-        from rootbot.core.chat import ChatWatcher
+        from rootbot.adapters.root.chat import ChatWatcher
 
         bot.watcher = ChatWatcher(api, bot.container_map(), BOTID)
         bot.watcher.prime()

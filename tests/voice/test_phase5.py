@@ -22,7 +22,7 @@ import sys
 import types
 from typing import ClassVar
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 _livekit = types.ModuleType("livekit")
 _rtc = types.ModuleType("livekit.rtc")
@@ -118,6 +118,7 @@ sys.modules["livekit"].rtc = _existing_rtc
 
 import pytest
 
+from examples.musicbot.music import Lavalink
 from rootbot.errors import (
     APIError,
     ConfigError,
@@ -127,7 +128,6 @@ from rootbot.errors import (
     VoiceJoinError,
     VoicePlaybackError,
 )
-from rootbot.music import Lavalink
 from rootbot.voice.player import Player
 from rootbot.voice.session import (
     AudioSource,
@@ -772,7 +772,7 @@ def test_leave_voice_disconnects_and_clears_state():
 
 
 def test_community_settings_music_fields_roundtrip(tmp_path):
-    from rootbot.settings import (
+    from rootbot.community_settings import (
         CommunitySettings,
         JsonSettingsStore,
         MemorySettingsStore,
@@ -793,7 +793,7 @@ def test_community_settings_music_fields_roundtrip(tmp_path):
 
 
 def test_community_settings_music_fields_tolerant_parse():
-    from rootbot.settings import CommunitySettings
+    from rootbot.community_settings import CommunitySettings
 
     parsed = CommunitySettings.from_dict({"autoplay": "yes", "idle_leave_seconds": -3})
     assert parsed.autoplay is None
@@ -813,7 +813,7 @@ def test_music_settings_defaults_are_current_behaviour():
 
 
 def test_music_settings_override_wins_per_community():
-    from rootbot.settings import CommunitySettings
+    from rootbot.community_settings import CommunitySettings
 
     bot = make_serve_bot()
     bot.autoplay = True
@@ -828,7 +828,7 @@ def test_music_settings_override_wins_per_community():
 
 
 def test_autoplay_refill_honours_community_override():
-    from rootbot.settings import CommunitySettings
+    from rootbot.community_settings import CommunitySettings
 
     bot = make_serve_bot()
     bot.autoplay = True
@@ -840,7 +840,7 @@ def test_autoplay_refill_honours_community_override():
 
 
 def test_idle_leave_uses_community_override():
-    from rootbot.settings import CommunitySettings
+    from rootbot.community_settings import CommunitySettings
     from rootbot.testing import FakeClock
 
     bot = make_serve_bot()
