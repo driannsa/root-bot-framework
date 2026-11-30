@@ -439,22 +439,26 @@ def validate_url_syntax(url: str, policy: FetchPolicy) -> ValidatedTarget:
 async def _timeout(seconds: float) -> AsyncIterator[None]:
     """``asyncio.timeout`` with the Python 3.11 conversion flaw fixed.
 
-    On 3.11 a timeout that fires while the task is suspended inside
-    nested machinery (a fetch task awaited through ``wait_for``, a
-    stream read) can surface as a raw ``CancelledError`` instead of
-    ``TimeoutError``; 3.12+ converts reliably. When the deadline has
-    in fact expired, convert the escaped cancellation back to
-    ``TimeoutError`` so the callers' ``except TimeoutError`` handling
-    works on every supported version. A cancellation that arrives
-    before the deadline (the owner closing the fetch) propagates
-    untouched.
+    On 3.11, ``asyncio.timeout`` converts an expired deadline to
+    ``TimeoutError`` only when the escaping ``CancelledError`` is the
+    exact class object ``asyncio.timeouts`` compares against. Some
+    environments end up with two ``asyncio.exceptions.CancelledError``
+    classes (observed under coverage on 3.11: the class a task
+    cancellation raises is not the class ``asyncio.exceptions`` then
+    holds), and then the conversion, and any ``except
+    asyncio.CancelledError``, silently misses and the raw
+    cancellation escapes. 3.12+ is unaffected. So: catch broadly,
+    and when this timeout's deadline has in fact expired and the
+    exception is a cancellation by name, convert it here. A
+    cancellation that arrives before the deadline (the owner closing
+    the fetch) propagates untouched.
     """
     tm = asyncio.timeout(seconds)
     try:
         async with tm:
             yield
-    except asyncio.CancelledError:
-        if tm.expired():
+    except BaseException as e:
+        if tm.expired() and type(e).__name__ == "CancelledError":
             raise TimeoutError(f"timed out after {seconds}s") from None
         raise
 
