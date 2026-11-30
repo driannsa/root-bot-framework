@@ -13,7 +13,7 @@ import pytest
 
 from examples.musicbot.music import Lavalink
 from rootbot.diagnostics import SetupError
-from rootbot.errors import APIError
+from rootbot.errors import APIError, NetworkError
 
 
 def _client(monkeypatch, error):
@@ -29,6 +29,8 @@ def test_lavalink_unreachable_is_rb_e007(monkeypatch):
     with pytest.raises(SetupError) as excinfo:
         client.fetch("ytsearch:never")
     assert "RB-E007" in str(excinfo.value)
+    # The type this call has always raised is kept (dual inheritance).
+    assert isinstance(excinfo.value, NetworkError)
 
 
 def test_lavalink_wrong_password_is_rb_e008(monkeypatch):

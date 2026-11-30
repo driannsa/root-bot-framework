@@ -8,9 +8,11 @@ arguments or an unloadable target. Console output is ASCII.
 """
 
 import ast
+import logging
 import shutil
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 
 import pytest
@@ -24,6 +26,16 @@ from rootbot.core.bot import Bot
 from rootbot.diagnostics import SETUP_ERRORS
 
 CLI_DIR = Path(rootbot.cli.__file__).parent
+
+
+@pytest.fixture(autouse=True)
+def _restore_warning_state():
+    """serve installs the warnings-to-logging route globally
+    (that is its job); undo it after each test so the global
+    warnings state cannot leak into other suites' tests."""
+    yield
+    logging.captureWarnings(False)
+    warnings.resetwarnings()
 
 BOT_MODULE = "from rootbot import Bot\n\nbot = Bot()\n"
 FACTORY_MODULE = "from rootbot import Bot\n\n\ndef create_bot():\n    return Bot()\n"

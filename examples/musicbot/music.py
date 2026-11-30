@@ -9,10 +9,27 @@ from typing import Any
 
 from rootbot.core.models import Track
 from rootbot.diagnostics import SetupError, entry_for_id
-from rootbot.errors import APIError, ProtocolError, RateLimitError
+from rootbot.errors import APIError, NetworkError, ProtocolError, RateLimitError
 from rootbot.voice.session import OwnedProcess, spawn_process
 
 __all__ = ["Lavalink", "clean_query", "info_track", "youtube_id"]
+
+
+class _LavalinkUnreachableError(SetupError, NetworkError):
+    """RB-E007: Lavalink unreachable.
+
+    Dual inheritance, on the WaitTimeoutError precedent: the
+    error table's SetupError, and the NetworkError this client
+    has always raised for a dead Lavalink, so existing callers
+    catching NetworkError keep working.
+    """
+
+    def __init__(self, detail: str) -> None:
+        SetupError.__init__(self, entry_for_id("RB-E007"), detail)
+        self.status = None
+        self.service = "lavalink"
+        self.method = "loadtracks"
+
 
 URL_RE = re.compile(r"https?://[^\s\]\)>\"']+")
 MD_LINK_RE = re.compile(r"^\[([^\]]*)\]\([^)]*\)\s*$")
@@ -185,9 +202,8 @@ class Lavalink:
             # An unreachable Lavalink is a setup failure
             # (RB-E007): the operator's fix is to start Lavalink
             # or correct the address, not to retry the track.
-            raise SetupError(
-                entry_for_id("RB-E007"),
-                f"Lavalink unreachable at {self.base_url}: {e.reason}",
+            raise _LavalinkUnreachableError(
+                f"Lavalink unreachable at {self.base_url}: {e.reason}"
             ) from e
         except ValueError as e:
             raise ProtocolError(f"Lavalink returned an unreadable response: {e}") from e
