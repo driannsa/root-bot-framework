@@ -65,7 +65,7 @@ import ipaddress
 import os
 import socket
 import ssl
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin, urlparse
@@ -435,6 +435,30 @@ def validate_url_syntax(url: str, policy: FetchPolicy) -> ValidatedTarget:
     return ValidatedTarget(scheme, host, port, (), private_allowed)
 
 
+@contextlib.asynccontextmanager
+async def _timeout(seconds: float) -> AsyncIterator[None]:
+    """``asyncio.timeout`` with the Python 3.11 conversion flaw fixed.
+
+    On 3.11 a timeout that fires while the task is suspended inside
+    nested machinery (a fetch task awaited through ``wait_for``, a
+    stream read) can surface as a raw ``CancelledError`` instead of
+    ``TimeoutError``; 3.12+ converts reliably. When the deadline has
+    in fact expired, convert the escaped cancellation back to
+    ``TimeoutError`` so the callers' ``except TimeoutError`` handling
+    works on every supported version. A cancellation that arrives
+    before the deadline (the owner closing the fetch) propagates
+    untouched.
+    """
+    tm = asyncio.timeout(seconds)
+    try:
+        async with tm:
+            yield
+    except asyncio.CancelledError:
+        if tm.expired():
+            raise TimeoutError(f"timed out after {seconds}s") from None
+        raise
+
+
 async def _default_resolver(host: str) -> list[IPAddress]:
     loop = asyncio.get_running_loop()
     infos = await loop.getaddrinfo(host, None, type=socket.SOCK_STREAM)
@@ -470,7 +494,7 @@ async def validate_url(
         # the whole resolution step (slot wait included), and a
         # hanging resolver surfaces as a fetch error, never as a
         # raw TimeoutError and never as an unbounded stall.
-        async with asyncio.timeout(policy.dns_timeout), _resolution_semaphore():
+        async with _timeout(policy.dns_timeout), _resolution_semaphore():
             addresses = await resolve(target.host)
     except TimeoutError as e:
         raise VoicePlaybackError(
@@ -512,7 +536,7 @@ async def _default_connector(
     *,
     tls: bool,
     server_hostname: str,
-    timeout: float,  # noqa: ASYNC109 - a connect bound, applied via asyncio.timeout
+    timeout: float,  # noqa: ASYNC109 - a connect bound, applied via _timeout
 ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
     """Connect to the pinned ``address`` (never the hostname).
 
@@ -526,7 +550,7 @@ async def _default_connector(
     if tls:
         kwargs["ssl"] = ssl.create_default_context()
         kwargs["server_hostname"] = server_hostname
-    async with asyncio.timeout(timeout):
+    async with _timeout(timeout):
         return await asyncio.open_connection(str(address), port, **kwargs)
 
 
@@ -687,7 +711,7 @@ class UrlFetch:
 
     async def _readline(self, reader: asyncio.StreamReader, host: str) -> bytes:
         try:
-            async with asyncio.timeout(self.policy.idle_timeout):
+            async with _timeout(self.policy.idle_timeout):
                 return await reader.readline()
         except TimeoutError as e:
             raise VoicePlaybackError(
@@ -701,7 +725,7 @@ class UrlFetch:
 
     async def _read(self, reader: asyncio.StreamReader, size: int, host: str) -> bytes:
         try:
-            async with asyncio.timeout(self.policy.idle_timeout):
+            async with _timeout(self.policy.idle_timeout):
                 return await reader.read(size)
         except TimeoutError as e:
             raise VoicePlaybackError(
@@ -713,7 +737,7 @@ class UrlFetch:
         self, reader: asyncio.StreamReader, size: int, host: str
     ) -> bytes:
         try:
-            async with asyncio.timeout(self.policy.idle_timeout):
+            async with _timeout(self.policy.idle_timeout):
                 return await reader.readexactly(size)
         except TimeoutError as e:
             raise VoicePlaybackError(
