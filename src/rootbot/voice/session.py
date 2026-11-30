@@ -5,11 +5,13 @@ defines what a voice session, a player, an audio source and a track
 provider *are*, as :class:`typing.Protocol`s, plus the subprocess
 ownership primitives every audio pipeline here needs. It imports
 nothing from LiveKit and nothing from the concrete implementations
-(:mod:`rootbot.voice`, :mod:`rootbot.music`); those adapt to the
+(:mod:`rootbot.voice.player`, :mod:`examples.musicbot.music`);
+those adapt to the
 protocols, and bot logic can be tested against the fakes in
 :mod:`rootbot.testing` without either backend installed.
 
-There is deliberately no ``Track`` protocol: :class:`rootbot.models.Track`
+There is deliberately no ``Track`` protocol:
+:class:`rootbot.core.models.Track`
 already is the track metadata type (title, url, duration, author),
 and providers return it directly.
 """
@@ -135,7 +137,8 @@ class AudioSource(Protocol):
 class TrackProvider(Protocol):
     """Search and resolve tracks, behind one interface (ADR-005).
 
-    ``rootbot.music.Lavalink`` is the implementation today. Provider
+    ``examples.musicbot.music.Lavalink`` is the implementation
+    today. Provider
     failures are raised as classified framework errors (ADR-002):
     an unreachable provider is a ``NetworkError``, a rate limit a
     ``RateLimitError``, other HTTP failures an ``APIError``.
@@ -318,16 +321,3 @@ def live_processes() -> list[OwnedProcess]:
     so the list never shows zombies.
     """
     return [owned for owned in list(_live.values()) if owned.poll() is None]
-
-
-# Compatibility: this module moved from rootbot.voiceio to
-# rootbot.voice.session in the restructure; rootbot.voiceio remains
-# as a re-export shim until the next minor bump. Public classes keep
-# their historical __module__ so introspection (including the public
-# API snapshot), reprs and pickling through the old path are
-# unchanged.
-for _name in __all__:
-    _obj = globals()[_name]
-    if isinstance(_obj, type) and _obj.__module__ == __name__:
-        _obj.__module__ = "rootbot.voiceio"
-del _name, _obj

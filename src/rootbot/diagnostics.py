@@ -315,7 +315,8 @@ def _check_python_too_old(config: BotConfig | None) -> str | None:
 # Lavalink password lives in the environment / the music
 # example's configuration surface, not in BotConfig, so a
 # BotConfig preflight cannot evaluate it (and must not fail
-# non-music bots for it). It is raised by rootbot.music.Lavalink
+# non-music bots for it). It is raised by
+# examples.musicbot.music.Lavalink
 # at resolution time; the music example builds its client at
 # startup (in main(), not at import), so startup is where an
 # operator hits it.

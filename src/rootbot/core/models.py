@@ -133,15 +133,3 @@ class Track(DictBridge):
     def from_dict(cls, data: dict[str, Any]) -> Self:
         known = {f.name for f in fields(cls)}
         return cls(**{k: v for k, v in data.items() if k in known})
-
-
-# Compatibility: this module moved from rootbot.models to
-# rootbot.core.models in the restructure; rootbot.models remains as a
-# re-export shim until the next minor bump. Public classes keep their
-# historical __module__ so introspection (including the public API
-# snapshot), reprs and pickling through the old path are unchanged.
-for _name in __all__:
-    _obj = globals()[_name]
-    if isinstance(_obj, type) and _obj.__module__ == __name__:
-        _obj.__module__ = "rootbot.models"
-del _name, _obj

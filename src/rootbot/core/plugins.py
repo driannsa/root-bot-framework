@@ -57,6 +57,7 @@ from urllib.parse import urlparse
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 from rootbot.core.models import Channel, Message, VoiceMember
+from rootbot.core.text import sanitize_mentions, split_message
 from rootbot.errors import (
     PluginError,
     PluginNotLoadedError,
@@ -67,7 +68,6 @@ from rootbot.errors import (
     VoicePlaybackError,
 )
 from rootbot.logging import get_logger
-from rootbot.text import sanitize_mentions, split_message
 from rootbot.voice.fetch import FetchPipe, FetchPolicy, validate_url_syntax
 from rootbot.voice.session import FinishReason, PlaybackState, VoiceEvent, VoicePlayer
 
@@ -75,6 +75,7 @@ if TYPE_CHECKING:
     import logging
 
     from rootbot.clock import Clock
+    from rootbot.community_settings import CommunitySettings
     from rootbot.core.bot import (
         Bot,
         BotPermissionCheck,
@@ -83,8 +84,7 @@ if TYPE_CHECKING:
         HookFn,
         PermissionCheck,
     )
-    from rootbot.middleware import Middleware
-    from rootbot.settings import CommunitySettings
+    from rootbot.core.middleware import Middleware
 
 __all__ = [
     "MAX_VOICE_CHANNEL_SCAN",

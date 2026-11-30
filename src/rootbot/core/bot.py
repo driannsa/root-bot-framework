@@ -8,13 +8,33 @@ from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from typing import Any, cast, overload
 
+from rootbot.adapters.root.chat import ChatWatcher
+from rootbot.adapters.root.client import RootApi
 from rootbot.clock import Clock, as_clock
+from rootbot.community_settings import (
+    CommunitySettings,
+    JsonSettingsStore,
+    MemorySettingsStore,
+    SettingsStore,
+)
 from rootbot.config import MODULE_NAME_RE, BotConfig, SecretStr
-from rootbot.converters import parse_bool, parse_duration, parse_float, parse_int
 from rootbot.core.cache import EntityCache
-from rootbot.core.chat import ChatWatcher
-from rootbot.core.client import RootApi
+from rootbot.core.converters import parse_bool, parse_duration, parse_float, parse_int
+from rootbot.core.middleware import Middleware
 from rootbot.core.models import Channel, Community, Member, Message, User, VoiceMember
+from rootbot.core.plugins import (
+    PLUGIN_API_VERSION,
+    SLUG_RE,
+    Plugin,
+    PluginContext,
+    PluginInfo,
+    PluginState,
+    VoiceConnection,
+    _PluginRecord,
+    check_framework_specifier,
+    plugin_from_module,
+)
+from rootbot.core.text import sanitize_mentions, split_message
 from rootbot.errors import (
     AuthError,
     ConfigError,
@@ -31,26 +51,6 @@ from rootbot.errors import (
     WaitTimeoutError,
 )
 from rootbot.logging import get_logger, register_secret
-from rootbot.middleware import Middleware
-from rootbot.plugins import (
-    PLUGIN_API_VERSION,
-    SLUG_RE,
-    Plugin,
-    PluginContext,
-    PluginInfo,
-    PluginState,
-    VoiceConnection,
-    _PluginRecord,
-    check_framework_specifier,
-    plugin_from_module,
-)
-from rootbot.settings import (
-    CommunitySettings,
-    JsonSettingsStore,
-    MemorySettingsStore,
-    SettingsStore,
-)
-from rootbot.text import sanitize_mentions, split_message
 from rootbot.voice.session import VoicePlayer
 
 log = get_logger("rootbot.bot")
@@ -2470,15 +2470,3 @@ class Bot:
         except (ConfigError, AuthError) as e:
             print(f"rootbot: cannot start: {e}", file=sys.stderr)
             raise SystemExit(1) from e
-
-
-# Compatibility: this module moved from rootbot.bot to
-# rootbot.core.bot in the restructure; rootbot.bot remains as a
-# re-export shim until the next minor bump. Public classes keep their
-# historical __module__ so introspection (including the public API
-# snapshot), reprs and pickling through the old path are unchanged.
-for _name in __all__:
-    _obj = globals()[_name]
-    if isinstance(_obj, type) and _obj.__module__ == __name__:
-        _obj.__module__ = "rootbot.bot"
-del _name, _obj

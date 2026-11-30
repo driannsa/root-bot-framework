@@ -14,7 +14,7 @@ from collections.abc import Callable
 from typing import Any, cast
 
 from rootbot.core.models import Channel, Community, Message, Track, VoiceMember
-from rootbot.plugins import VoiceConnection
+from rootbot.core.plugins import VoiceConnection
 
 __all__ = [
     "FakeClock",

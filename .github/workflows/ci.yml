@@ -26,11 +26,11 @@ jobs:
           python -m pip install --upgrade pip setuptools wheel
           pip install -e ".[dev]"
       - name: Ruff format check
-        run: ruff format --check rootbot examples tests
+        run: ruff format --check src/rootbot examples tests
       - name: Ruff lint
-        run: ruff check rootbot examples tests
+        run: ruff check src/rootbot examples tests
       - name: Mypy (strict, config in pyproject.toml)
-        run: mypy rootbot/
+        run: mypy src/rootbot/
       - name: Install ffmpeg
         # The runner image has no ffmpeg, and the voice tests spawn a
         # real one; that absence failed run #16 on every leg. Tests
@@ -77,13 +77,13 @@ jobs:
         # from pyproject.toml, applied to the fetcher alone).
         run: |
           set +e
-          pytest tests/test_urlfetch.py tests/test_prerelease1.py tests/test_ssrf_followup.py --cov=rootbot.voice.fetch --cov-report=term 2>&1 | tee /tmp/fetch-cov.txt
+          pytest tests/voice/test_urlfetch.py tests/voice/test_prerelease1.py tests/voice/test_ssrf_followup.py --cov=rootbot.voice.fetch --cov-report=term 2>&1 | tee /tmp/fetch-cov.txt
           status=${PIPESTATUS[0]}
           {
-            echo "## Fetcher coverage (rootbot/voice/fetch.py)"
+            echo "## Fetcher coverage (src/rootbot/voice/fetch.py)"
             echo ""
             echo '```text'
-            grep -E "rootbot/voice/fetch.py|TOTAL" /tmp/fetch-cov.txt || tail -n 5 /tmp/fetch-cov.txt
+            grep -E "src/rootbot/voice/fetch.py|TOTAL" /tmp/fetch-cov.txt || tail -n 5 /tmp/fetch-cov.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
@@ -111,9 +111,9 @@ jobs:
         # Windows socketpair() is loopback TCP, not AF_UNIX, so
         # loopback hosts are allowed explicitly on top of the
         # --allow-unix-socket in addopts.
-        run: pytest tests/test_urlfetch.py tests/test_prerelease1.py --allow-hosts=127.0.0.1,::1
+        run: pytest tests/voice/test_urlfetch.py tests/voice/test_prerelease1.py --allow-hosts=127.0.0.1,::1
       - name: Voice fetch-and-pipe tests
-        run: pytest tests/test_phase6_voice.py -k "fetch or whitelist" --allow-hosts=127.0.0.1,::1
+        run: pytest tests/voice/test_phase6_voice.py -k "fetch or whitelist" --allow-hosts=127.0.0.1,::1
   audit:
     runs-on: ubuntu-latest
     timeout-minutes: 20

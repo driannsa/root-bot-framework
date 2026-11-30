@@ -1,8 +1,8 @@
+from rootbot.adapters.root.client import RetryPolicy, RootApi
 from rootbot.clock import Clock, SystemClock
 from rootbot.config import BotConfig, SecretStr, load_config, load_token
 from rootbot.core.bot import Bot, Command, Context, Health
 from rootbot.core.cache import EntityCache
-from rootbot.core.client import RetryPolicy, RootApi
 from rootbot.core.models import (
     Channel,
     Community,
@@ -12,6 +12,15 @@ from rootbot.core.models import (
     Track,
     User,
     VoiceMember,
+)
+from rootbot.core.plugins import (
+    PLUGIN_API_VERSION,
+    Plugin,
+    PluginContext,
+    PluginInfo,
+    PluginState,
+    VoiceConnection,
+    VoiceFacade,
 )
 from rootbot.deprecation import RootBotDeprecationWarning, warn_deprecated
 from rootbot.diagnostics import SetupError, run_preflight
@@ -38,15 +47,6 @@ from rootbot.errors import (
     VoicePlaybackError,
     VoiceUrlRejectedError,
     WaitTimeoutError,
-)
-from rootbot.plugins import (
-    PLUGIN_API_VERSION,
-    Plugin,
-    PluginContext,
-    PluginInfo,
-    PluginState,
-    VoiceConnection,
-    VoiceFacade,
 )
 from rootbot.voice.session import FinishReason, VoiceEvent
 
