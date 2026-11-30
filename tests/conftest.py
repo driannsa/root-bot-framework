@@ -9,19 +9,9 @@ Every other voice/subprocess test uses fake processes and must pass
 with ffmpeg absent.
 """
 
-import os
 import shutil
 
 import pytest
-
-# Several suites import the music example, which builds its
-# Lavalink client from the environment at import time. Since
-# the default password file was removed, that client refuses
-# to be built with no password configured (SetupError
-# RB-E014), so the suite provides a throwaway password.
-# Tests that exercise the unconfigured path clear it with
-# monkeypatch.
-os.environ.setdefault("LAVALINK_PASSWORD", "test-only-lavalink-password")
 
 
 def pytest_collection_modifyitems(items):

@@ -3,12 +3,6 @@ import os
 import sys
 import types
 
-# The music example builds its Lavalink client from the
-# environment at import time and refuses to start with no
-# password configured (RB-E014); give this standalone suite a
-# throwaway one before the import below.
-os.environ.setdefault("LAVALINK_PASSWORD", "test-only-lavalink-password")
-
 sys.modules.setdefault("livekit", types.ModuleType("livekit"))
 sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
