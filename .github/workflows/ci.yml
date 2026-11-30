@@ -33,6 +33,20 @@ jobs:
         run: mypy src/rootbot/
       - name: Import layering (import-linter, contracts in pyproject.toml)
         run: lint-imports
+      - name: Troubleshooting page is current
+        # The setup-error section of the guide troubleshooting
+        # page is generated from the error table; a stale page
+        # fails here (the test suite checks the same thing).
+        run: python scripts/generate_troubleshooting.py --check
+      - name: Generated skeleton lints and type-checks
+        # T7.2: a project written by `rootbot new` must pass
+        # ruff and strict mypy out of the box.
+        run: |
+          python -m rootbot.cli new skeletoncheck --directory "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/skeletoncheck"
+          ruff check bot.py
+          ruff format --check bot.py
+          mypy bot.py
       - name: Install ffmpeg
         # The runner image has no ffmpeg, and the voice tests spawn a
         # real one; that absence failed run #16 on every leg. Tests
