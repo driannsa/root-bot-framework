@@ -414,10 +414,7 @@ def test_resolution_concurrency_is_capped():
 
         hosts = [f"h{i}.example" for i in range(10)]
         targets = await asyncio.gather(
-            *(
-                validate_url(f"http://{host}/x.mp3", POLICY, resolver)
-                for host in hosts
-            )
+            *(validate_url(f"http://{host}/x.mp3", POLICY, resolver) for host in hosts)
         )
         assert all(t.addresses == (PUBLIC,) for t in targets)
         assert peak <= 4
@@ -939,7 +936,14 @@ def test_fetch_falls_back_to_second_pinned_address():
         attempts = []
         real_connector = transport.connector
 
-        async def flaky(address, port, *, tls, server_hostname, timeout):
+        async def flaky(
+            address,
+            port,
+            *,
+            tls,
+            server_hostname,
+            timeout,  # noqa: ASYNC109
+        ):
             attempts.append(str(address))
             if len(attempts) == 1:
                 raise OSError("connection refused")
@@ -973,7 +977,14 @@ def test_fetch_falls_back_to_second_pinned_address():
 
 def test_fetch_all_pinned_addresses_fail():
     async def scenario():
-        async def refused(address, port, *, tls, server_hostname, timeout):
+        async def refused(
+            address,
+            port,
+            *,
+            tls,
+            server_hostname,
+            timeout,  # noqa: ASYNC109
+        ):
             raise OSError("connection refused")
 
         resolver = _resolver({HOST: [PUBLIC, PUBLIC2]})
@@ -1066,9 +1077,7 @@ def test_fetch_invalid_content_length():
 
 
 def test_fetch_negative_content_length():
-    fetch, chunks, _ = _serve_one(
-        b"HTTP/1.1 200 OK\r\nContent-Length: -5\r\n\r\nhello"
-    )
+    fetch, chunks, _ = _serve_one(b"HTTP/1.1 200 OK\r\nContent-Length: -5\r\n\r\nhello")
     assert isinstance(fetch.error, VoicePlaybackError)
     assert "negative Content-Length" in str(fetch.error)
 
@@ -1091,9 +1100,7 @@ def test_fetch_line_over_reader_limit():
 
 
 def test_fetch_redirect_without_location():
-    fetch, chunks, _ = _serve_one(
-        b"HTTP/1.1 302 Found\r\nContent-Length: 0\r\n\r\n"
-    )
+    fetch, chunks, _ = _serve_one(b"HTTP/1.1 302 Found\r\nContent-Length: 0\r\n\r\n")
     assert isinstance(fetch.error, VoicePlaybackError)
     assert "without a Location" in str(fetch.error)
 
@@ -1131,7 +1138,9 @@ def test_fetch_chunked_bad_ending():
 
 
 def test_fetch_chunked_close_mid_chunk_size():
-    fetch, chunks, _ = _serve_one(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+    fetch, chunks, _ = _serve_one(
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+    )
     assert isinstance(fetch.error, VoicePlaybackError)
     assert "mid-chunk" in str(fetch.error)
 

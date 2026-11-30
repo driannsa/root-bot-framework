@@ -19,8 +19,6 @@ import re
 import sys
 import types
 
-import pytest
-
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(
     0, os.path.join(os.path.dirname(__file__), "..", "examples", "musicbot")
@@ -57,9 +55,7 @@ def test_serve_player_provider_url_keeps_resolver_route(monkeypatch):
     async def forbidden_fetcher(self, url, seek=0, policy=None):
         raise AssertionError("fetcher path taken for a provider locator")
 
-    monkeypatch.setattr(
-        musicbot._BasePlayer, "open_url_stream", forbidden_fetcher
-    )
+    monkeypatch.setattr(musicbot._BasePlayer, "open_url_stream", forbidden_fetcher)
     proc, fetch = asyncio.run(
         player.open_url_stream("https://www.youtube.com/watch?v=abc123", seek=3)
     )
@@ -98,9 +94,7 @@ def test_serve_player_direct_url_uses_fetcher_only(monkeypatch):
     monkeypatch.setattr(musicbot._BasePlayer, "open_url_stream", fake_fetcher)
     policy = FetchPolicy()
     proc, fetch = asyncio.run(
-        player.open_url_stream(
-            "https://example.com/song.mp3", seek=2, policy=policy
-        )
+        player.open_url_stream("https://example.com/song.mp3", seek=2, policy=policy)
     )
     assert (proc, fetch) == ("fetch-proc", "fetch-pipe")
     assert seen == {
@@ -182,7 +176,8 @@ def test_single_ffmpeg_construction_site():
                 if not name.endswith(".py"):
                     continue
                 path = os.path.join(dirpath, name)
-                text = open(path, encoding="utf-8").read()
+                with open(path, encoding="utf-8") as handle:
+                    text = handle.read()
                 for match in _FFMPEG_ARGV.finditer(text):
                     sites.append(
                         os.path.relpath(path, REPO_ROOT)
