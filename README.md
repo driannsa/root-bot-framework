@@ -188,7 +188,9 @@ Quality gates (also in CI): `ruff format --check`, `ruff check`, and
 
 `.env` (see `.env.example`): `ROOT_TOKEN`, the alt's session Bearer
 token. `LAVALINK_PASSWORD`, Lavalink server password; if empty, read from
-`LAVALINK_PASSWORD_FILE` (default `/root/lavalink/PASSWORD.txt`).
+the file named by `LAVALINK_PASSWORD_FILE`. One of the two must be set:
+there is no default password file, and the music bot refuses to start
+without one (RB-E014).
 `LAVALINK_BASE`, Lavalink REST base (default `http://127.0.0.1:2333`).
 `ROOTBOT_CONFIG`, explicit path to the bot config JSON.
 

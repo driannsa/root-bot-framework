@@ -154,7 +154,7 @@
   "VoiceMember": "VoiceMember(user_id: str, channel_id: str | None = None, community_id: str | None = None, is_muted: bool = False, is_deafened: bool = False, is_video: bool = False, is_screen: bool = False) -> None"
  },
  "rootbot.music": {
-  "Lavalink": "Lavalink(base_url: str = 'http://127.0.0.1:2333', password: str | None = None, password_file: str | None = '/root/lavalink/PASSWORD.txt', timeout: float = 30.0)",
+  "Lavalink": "Lavalink(base_url: str = 'http://127.0.0.1:2333', password: str | None = None, password_file: str | None = None, timeout: float = 30.0)",
   "clean_query": "clean_query(text: str | None) -> str | None",
   "info_track": "info_track(track: dict[str, typing.Any] | None) -> rootbot.models.Track | None",
   "youtube_id": "youtube_id(url: str) -> str | None"

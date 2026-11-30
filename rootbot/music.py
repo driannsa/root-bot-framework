@@ -8,6 +8,7 @@ import urllib.request
 from typing import Any
 
 from rootbot.core.models import Track
+from rootbot.diagnostics import SetupError, entry_for_id
 from rootbot.errors import APIError, NetworkError, ProtocolError, RateLimitError
 from rootbot.voice.session import OwnedProcess, spawn_process
 
@@ -62,7 +63,7 @@ class Lavalink:
         self,
         base_url: str = "http://127.0.0.1:2333",
         password: str | None = None,
-        password_file: str | None = "/root/lavalink/PASSWORD.txt",
+        password_file: str | None = None,
         timeout: float = 30.0,
     ):
         self.base_url = base_url.rstrip("/")
@@ -72,25 +73,82 @@ class Lavalink:
 
     @classmethod
     def from_env(cls) -> "Lavalink":
-        return cls(
+        client = cls(
             base_url=os.environ.get("LAVALINK_BASE", "http://127.0.0.1:2333"),
-            password_file=os.environ.get(
-                "LAVALINK_PASSWORD_FILE", "/root/lavalink/PASSWORD.txt"
-            ),
+            password_file=os.environ.get("LAVALINK_PASSWORD_FILE") or None,
         )
+        # Fail fast: from_env validates eagerly, so a consumer
+        # that builds its client this way (the music example
+        # does, at startup in main(), never at import) must not
+        # proceed with no password from any source. There is no
+        # default password file, so an unconfigured environment
+        # is a setup error (RB-E014), not a silent empty password.
+        client.password()
+        return client
 
-    def password(self) -> str:
+    def _resolve_with_detail(self) -> tuple[str | None, str]:
+        """Resolve the password, reporting what was tried.
+
+        Returns (password, detail): the resolved password (None
+        when no source yields one) and, for the RB-E014 error,
+        a per-source account of the attempt. The detail names
+        the sources and their outcomes only (not given, unset,
+        missing, empty, unreadable with the OS error class);
+        the password value itself never appears in it.
+        """
         if self._password:
-            return self._password
+            return self._password, ""
+        tried = ["explicit password argument: not given"]
         env = os.environ.get("LAVALINK_PASSWORD", "").strip()
         if env:
-            return env
-        if self.password_file and os.path.exists(self.password_file):
-            return open(self.password_file).read().strip()
-        return ""
+            return env, ""
+        tried.append("LAVALINK_PASSWORD: unset")
+        if self.password_file:
+            try:
+                with open(self.password_file) as f:
+                    value = f.read().strip()
+            except FileNotFoundError:
+                tried.append(f"password file {self.password_file}: missing")
+            except OSError as e:
+                tried.append(
+                    f"password file {self.password_file}: "
+                    f"unreadable ({type(e).__name__})"
+                )
+            else:
+                if value:
+                    return value, ""
+                tried.append(f"password file {self.password_file}: empty")
+        else:
+            tried.append("password file: not configured")
+        return None, "; ".join(tried)
+
+    def _resolve_password(self) -> str | None:
+        """The configured password, or None when none is configured.
+
+        Resolution order: the explicit constructor value, then
+        the LAVALINK_PASSWORD environment variable, then the
+        explicitly configured password file. The password value
+        itself is never logged or put in an error message.
+        """
+        resolved, _detail = self._resolve_with_detail()
+        return resolved
+
+    def password(self) -> str:
+        """The configured password.
+
+        Raises SetupError (RB-E014) when no password is
+        configured from any source; the error's detail names
+        each source tried and why it failed, never the password
+        value. Never returns an empty string for an
+        unconfigured client.
+        """
+        resolved, detail = self._resolve_with_detail()
+        if resolved is None:
+            raise SetupError(entry_for_id("RB-E014"), detail)
+        return resolved
 
     def available(self) -> bool:
-        return bool(self.password())
+        return self._resolve_password() is not None
 
     def fetch(self, identifier: str) -> dict[str, Any]:
         url = (

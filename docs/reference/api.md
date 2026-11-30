@@ -957,7 +957,7 @@ optional dependency of the package.
 ```python
 Lavalink(base_url: str = "http://127.0.0.1:2333",
          password: str | None = None,
-         password_file: str | None = "/root/lavalink/PASSWORD.txt")
+         password_file: str | None = None)
 ```
 
 Client for one Lavalink server, used by the music example to resolve
@@ -972,7 +972,10 @@ Lavalink.password() -> str
 
 Resolves the server password: the constructor value first, then the
 `LAVALINK_PASSWORD` environment variable, then the password file.
-Returns an empty string when none is found.
+Raises `SetupError` (RB-E014) when none is configured; there is no
+default password file, and an unconfigured client never proceeds
+with an empty password. `Lavalink.from_env()` raises the same error
+when the environment configures no password.
 
 ### Lavalink.available
 

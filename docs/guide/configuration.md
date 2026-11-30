@@ -17,15 +17,17 @@ Loaded by `examples/musicbot/serve.sh` and by the systemd unit
 | Variable | Required | Meaning |
 | --- | --- | --- |
 | `ROOT_TOKEN` | **Yes** | The alt account's session Bearer token, captured per the [Token Capture](/guide/token-capture) guide. Presented as `Authorization: Bearer <token>` on every API call. Treat it like a password. |
-| `LAVALINK_PASSWORD` | No | Lavalink server password. If empty, the bot falls back to reading `LAVALINK_PASSWORD_FILE`. |
-| `LAVALINK_PASSWORD_FILE` | No | File the Lavalink password is read from when `LAVALINK_PASSWORD` is unset. Default: `/root/lavalink/PASSWORD.txt`. |
+| `LAVALINK_PASSWORD` | One of the two | Lavalink server password. If empty, the bot falls back to reading `LAVALINK_PASSWORD_FILE`. |
+| `LAVALINK_PASSWORD_FILE` | One of the two | File the Lavalink password is read from when `LAVALINK_PASSWORD` is unset. No default: one of `LAVALINK_PASSWORD` / `LAVALINK_PASSWORD_FILE` must be set, or the bot refuses to start (RB-E014). |
 | `LAVALINK_BASE` | No | Lavalink REST base URL. Default: `http://127.0.0.1:2333`. |
 | `ROOTBOT_CONFIG` | No | Explicit path to the bot's `config.json`. Overrides the default search (below). |
 
-Without a usable Lavalink password, the bot treats Lavalink as
-unavailable: YouTube links fall back to yt-dlp (which will normally fail
-from a server IP, see [Lavalink](/guide/lavalink)), and search/play
-resolution returns nothing.
+A Lavalink password is required: with neither `LAVALINK_PASSWORD` nor
+`LAVALINK_PASSWORD_FILE` set, the bot refuses to start and reports
+RB-E014. There is no default password file. (At playback time a track
+still falls back to yt-dlp when the Lavalink stream is unavailable,
+which will normally fail from a server IP, see
+[Lavalink](/guide/lavalink).)
 
 ## `config.json`
 

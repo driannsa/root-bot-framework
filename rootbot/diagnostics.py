@@ -214,6 +214,24 @@ SETUP_ERRORS: tuple[SetupErrorEntry, ...] = (
             "other plugin is already connected, then try again."
         ),
     ),
+    SetupErrorEntry(
+        id="RB-E014",
+        key="lavalink_password_unconfigured",
+        condition=(
+            "A Lavalink password is resolved with no password from "
+            "any source: no explicit value, no LAVALINK_PASSWORD "
+            "environment variable, and no password file from an "
+            "explicitly configured path."
+        ),
+        message=(
+            "No Lavalink password is configured. Set the "
+            "LAVALINK_PASSWORD environment variable, or set "
+            "LAVALINK_PASSWORD_FILE to the path of a file "
+            "containing the password (or pass a password or "
+            "password_file to the Lavalink client directly), "
+            "then try again. There is no default password file."
+        ),
+    ),
 )
 
 _BY_ID = {entry.id: entry for entry in SETUP_ERRORS}
@@ -293,6 +311,14 @@ def _check_python_too_old(config: BotConfig | None) -> str | None:
 # entry's key. The remaining entries need a live service (Root,
 # Lavalink) or a plugin load; they are documented in the table
 # and raised at their own call sites, not here.
+# lavalink_password_unconfigured (RB-E014) is one of those: the
+# Lavalink password lives in the environment / the music
+# example's configuration surface, not in BotConfig, so a
+# BotConfig preflight cannot evaluate it (and must not fail
+# non-music bots for it). It is raised by rootbot.music.Lavalink
+# at resolution time; the music example builds its client at
+# startup (in main(), not at import), so startup is where an
+# operator hits it.
 _CHECKS: dict[str, Callable[[BotConfig | None], str | None]] = {
     "missing_token": _check_missing_token,
     "invalid_config": _check_invalid_config,

@@ -12,6 +12,7 @@ from rootbot.config import BotConfig, load_token
 from rootbot.core.bot import Bot
 from rootbot.core.client import RetryPolicy, RootApi
 from rootbot.core.models import Message
+from rootbot.diagnostics import SetupError
 from rootbot.errors import TokenMissingError, VoicePlaybackError
 from rootbot.music import Lavalink, clean_query, youtube_id
 from rootbot.voice.player import Player as _BasePlayer
@@ -22,21 +23,59 @@ from rootbot.voice.session import (
     require_ffmpeg,
 )
 
-lavalink: TrackProvider = Lavalink.from_env()
+# The module's Lavalink client, built by init_lavalink() at
+# startup (or on first use). Importing this module never builds
+# it: the import must succeed with no Lavalink environment at
+# all, so the eager from_env() validation (RB-E014) runs in
+# main()'s serve path, not here.
+lavalink: TrackProvider | None = None
+
+
+def init_lavalink() -> TrackProvider:
+    """Build the module-global Lavalink client for startup.
+
+    from_env() validates eagerly, so an unconfigured password
+    fails here with SetupError RB-E014. main()'s serve path
+    calls this before serving; importing the module does not.
+    """
+    global lavalink
+    lavalink = Lavalink.from_env()
+    return lavalink
+
+
+def _client() -> TrackProvider:
+    """The module's Lavalink client, built on first use."""
+    if lavalink is None:
+        return init_lavalink()
+    return lavalink
+
+
+def _client_or_none() -> TrackProvider | None:
+    """The module's Lavalink client, or None when unconfigured.
+
+    The non-raising probe for open_stream's fallback: no client
+    (or a client with no reachable password) means yt-dlp.
+    """
+    try:
+        client = _client()
+    except SetupError:
+        return None
+    return client if client.available() else None
 
 
 def lavalink_resolve(query):
-    return lavalink.resolve(query)
+    return _client().resolve(query)
 
 
 def lavalink_search(query, limit=5):
-    return lavalink.search(query, limit)
+    return _client().search(query, limit)
 
 
 def open_stream(player, url, seek=0):
     video_id = youtube_id(url)
-    if video_id and lavalink.available():
-        return player.stream_feed(lavalink.open_stream(video_id), seek=seek)
+    client = _client_or_none()
+    if video_id and client is not None:
+        return player.stream_feed(client.open_stream(video_id), seek=seek)
     return player.stream_ytdlp(url, seek=seek)
 
 
@@ -1419,6 +1458,11 @@ async def main():
     # message instead of mid-playback with a FileNotFoundError.
     require_ffmpeg()
     if len(sys.argv) > 1 and sys.argv[1] == "serve":
+        # Startup validation: build the Lavalink client now, so
+        # an unconfigured password fails here with RB-E014
+        # instead of at the first !play. Importing this module
+        # never builds it (see init_lavalink).
+        init_lavalink()
         await ServeBot(api, cfg).run()
         return
     backend, url, jwt = api.session_create(cfg["community_id"], cfg["container_id"])
