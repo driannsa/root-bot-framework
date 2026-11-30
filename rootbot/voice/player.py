@@ -248,8 +248,22 @@ class Player:
         ytdlp_bin = os.path.join(os.path.dirname(sys.executable), "yt-dlp")
         if not os.path.exists(ytdlp_bin):
             ytdlp_bin = "yt-dlp"
+        # --no-playlist: the URL is one track locator, never a
+        # playlist to expand. --ignore-config: the operator's (or
+        # the account's) yt-dlp config files must not change what
+        # this invocation does (an output template or --exec in a
+        # config file would otherwise ride along).
         ytdlp = spawn_process(
-            [ytdlp_bin, "-f", "bestaudio", "-o", "-", url],
+            [
+                ytdlp_bin,
+                "--no-playlist",
+                "--ignore-config",
+                "-f",
+                "bestaudio",
+                "-o",
+                "-",
+                url,
+            ],
             name="yt-dlp",
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
