@@ -21,7 +21,15 @@ Three pieces:
   (``2130706433``, ``0x7f000001``, ``0177.0.0.1``) are decoded to
   the address they denote before the same check. Hosts on
   ``BotConfig.allow_private_hosts`` skip the public-address rule
-  only; they are still resolved once and pinned.
+  only; they are still resolved once and pinned. One layer sits
+  above that exemption and is never skipped: the hard-deny list
+  (the link-local ranges and the well-known cloud metadata
+  addresses), checked for literals and resolved addresses alike,
+  after the same embedded-address unwrapping, so no operator
+  exemption can turn the fetcher into a metadata-service client.
+  Resolution itself is bounded: every hop's lookup runs under
+  the policy's DNS timeout and a process-wide concurrency cap,
+  so a hanging resolver stalls nothing.
 
 - The **fetcher** (:class:`UrlFetch`), a hand-rolled HTTP/1.1
   client on stdlib asyncio (the framework has no HTTP client
@@ -151,6 +159,43 @@ _BLOCKED_NETWORKS: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = t
 _SIXTO4 = ipaddress.ip_network("2002::/16")
 _NAT64_WELL_KNOWN = ipaddress.ip_network("64:ff9b::/96")
 
+# Hard-deny layer (Std section 4): ranges and exact addresses
+# that stay blocked even for hosts on allow_private_hosts. The
+# exemption exists so an operator can let the fetcher reach a
+# LAN address (a NAS serving media); it must never become a
+# route to a cloud metadata endpoint, so this layer is consulted
+# BEFORE and INDEPENDENTLY of the exemption, for IP literals and
+# resolved addresses alike, after the same embedded-address
+# unwrapping blocked_reason performs (a 6to4 or NAT64 form of a
+# metadata address is a metadata address). Most of these are
+# already covered by _BLOCKED_NETWORKS under the default policy;
+# the layer's work is the non-exemptability, plus the one entry
+# no range covers: 168.63.129.16, Azure's wireserver, which is a
+# public (is_global) address.
+_HARD_DENY_NETWORKS: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = tuple(
+    ipaddress.ip_network(cidr)
+    for cidr in (
+        "169.254.0.0/16",  # link-local (incl. every 169.254.x metadata service)
+        "fe80::/10",  # IPv6 link-local
+    )
+)
+_HARD_DENY_ADDRESSES: frozenset[IPAddress] = frozenset(
+    ipaddress.ip_address(address)
+    for address in (
+        "169.254.169.254",  # EC2 / GCE-style instance metadata
+        "169.254.170.2",  # ECS task metadata
+        "fd00:ec2::254",  # EC2 IPv6 instance metadata
+        "100.100.100.200",  # Alibaba Cloud instance metadata
+        "168.63.129.16",  # Azure wireserver (public; no range covers it)
+    )
+)
+
+# Resolution fan-out bound (Std section 4): a burst of fetches
+# (tracks starting, redirect chains) must not fan out into
+# unbounded concurrent DNS lookups. At most this many resolutions
+# run at once, process-wide; see _resolution_semaphore.
+_MAX_CONCURRENT_RESOLUTIONS = 4
+
 
 @dataclass(frozen=True)
 class FetchPolicy:
@@ -167,6 +212,7 @@ class FetchPolicy:
     max_bytes: int | None = 512 * 1024 * 1024
     connect_timeout: float = 10.0
     idle_timeout: float = 15.0
+    dns_timeout: float = 5.0
     max_redirects: int = MAX_REDIRECTS
 
     @classmethod
@@ -179,7 +225,28 @@ class FetchPolicy:
             max_bytes=config.voice_url_max_bytes,
             connect_timeout=float(config.voice_url_connect_timeout),
             idle_timeout=float(config.voice_url_idle_timeout),
+            dns_timeout=float(config.voice_url_dns_timeout),
         )
+
+
+def _embedded_candidates(address: IPAddress) -> list[IPAddress]:
+    """The addresses a verdict about ``address`` must judge.
+
+    For the translation forms the embedded IPv4 decides: the
+    outer address of a 6to4 or NAT64 address says nothing about
+    where traffic lands (and ipaddress marks all of 2002::/16
+    non-global regardless of the embedded address), while an
+    IPv4-mapped address simply is its IPv4.
+    """
+    if isinstance(address, ipaddress.IPv6Address):
+        mapped = address.ipv4_mapped
+        if mapped is not None:
+            return [mapped]
+        if address in _SIXTO4:
+            return [ipaddress.IPv4Address((int(address) >> 80) & 0xFFFFFFFF)]
+        if address in _NAT64_WELL_KNOWN:
+            return [ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)]
+    return [address]
 
 
 def blocked_reason(address: IPAddress) -> str | None:
@@ -189,31 +256,58 @@ def blocked_reason(address: IPAddress) -> str | None:
     for 6to4 (2002::/16) and well-known NAT64 (64:ff9b::/96) the
     embedded IPv4 carries the verdict (see below).
     """
-    # For the translation forms the embedded IPv4 decides: the
-    # outer address of a 6to4 or NAT64 address says nothing about
-    # where traffic lands (and ipaddress marks all of 2002::/16
-    # non-global regardless of the embedded address), while an
-    # IPv4-mapped address simply is its IPv4.
-    candidates: list[IPAddress]
-    if isinstance(address, ipaddress.IPv6Address):
-        mapped = address.ipv4_mapped
-        if mapped is not None:
-            candidates = [mapped]
-        elif address in _SIXTO4:
-            candidates = [ipaddress.IPv4Address((int(address) >> 80) & 0xFFFFFFFF)]
-        elif address in _NAT64_WELL_KNOWN:
-            candidates = [ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)]
-        else:
-            candidates = [address]
-    else:
-        candidates = [address]
-    for candidate in candidates:
+    for candidate in _embedded_candidates(address):
         for network in _BLOCKED_NETWORKS:
             if candidate.version == network.version and candidate in network:
                 return f"address {candidate} is in blocked range {network}"
         if not candidate.is_global:
             return f"address {candidate} is not a public (global) address"
     return None
+
+
+def _hard_deny_reason(address: IPAddress) -> str | None:
+    """Why ``address`` is hard-denied, or None if it is not.
+
+    The layer above :func:`blocked_reason` that
+    ``allow_private_hosts`` cannot exempt: link-local ranges and
+    the well-known cloud metadata addresses, judged after the
+    same embedded-address unwrapping (a NAT64 form of a metadata
+    address is a metadata address).
+    """
+    for candidate in _embedded_candidates(address):
+        for network in _HARD_DENY_NETWORKS:
+            if candidate.version == network.version and candidate in network:
+                return (
+                    f"address {candidate} is in hard-denied range {network} "
+                    "(never exempted by allow_private_hosts)"
+                )
+        if candidate in _HARD_DENY_ADDRESSES:
+            return (
+                f"address {candidate} is a hard-denied metadata address "
+                "(never exempted by allow_private_hosts)"
+            )
+    return None
+
+
+_resolution_semaphore_state: (
+    tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None
+) = None
+
+
+def _resolution_semaphore() -> asyncio.Semaphore:
+    """The one semaphore bounding concurrent DNS resolutions.
+
+    Kept per event loop: tests and embedders run many loops in
+    one process, and a semaphore first used on a closed loop
+    must not poison a later one, so a loop change replaces it.
+    """
+    global _resolution_semaphore_state
+    loop = asyncio.get_running_loop()
+    state = _resolution_semaphore_state
+    if state is None or state[0] is not loop:
+        state = (loop, asyncio.Semaphore(_MAX_CONCURRENT_RESOLUTIONS))
+        _resolution_semaphore_state = state
+    return state[1]
 
 
 def _aton_part(part: str) -> int | None:
@@ -289,7 +383,8 @@ def validate_url_syntax(url: str, policy: FetchPolicy) -> ValidatedTarget:
 
     Raises :class:`VoiceUrlRejectedError` for a non-http(s)
     scheme, userinfo, a disallowed port, a playlist path, or an
-    IP-literal host (in any spelling) that is not public. A
+    IP-literal host (in any spelling) that is hard-denied or not
+    public. A
     hostname target comes back with no addresses; resolving and
     checking those is :func:`validate_url`'s step, which the
     fetcher runs itself immediately before connecting.
@@ -325,6 +420,11 @@ def validate_url_syntax(url: str, policy: FetchPolicy) -> ValidatedTarget:
     private_allowed = host in policy.allow_private_hosts
     literal = parse_ip_literal(host)
     if literal is not None:
+        # The hard-deny layer runs before the exemption: an
+        # allowlisted metadata literal is still refused.
+        reason = _hard_deny_reason(literal)
+        if reason is not None:
+            raise VoiceUrlRejectedError(f"voice URL host {host} is rejected: {reason}")
         if not private_allowed:
             reason = blocked_reason(literal)
             if reason is not None:
@@ -365,7 +465,18 @@ async def validate_url(
         return target
     resolve = resolver if resolver is not None else _default_resolver
     try:
-        addresses = await resolve(target.host)
+        # Every hop resolves through here, so every hop gets the
+        # DNS timeout and the concurrency slot: the timeout bounds
+        # the whole resolution step (slot wait included), and a
+        # hanging resolver surfaces as a fetch error, never as a
+        # raw TimeoutError and never as an unbounded stall.
+        async with asyncio.timeout(policy.dns_timeout), _resolution_semaphore():
+            addresses = await resolve(target.host)
+    except TimeoutError as e:
+        raise VoicePlaybackError(
+            f"voice URL host {target.host} did not resolve within "
+            f"{policy.dns_timeout}s (DNS timeout)"
+        ) from e
     except VoicePlaybackError:
         raise
     except Exception as e:
@@ -376,6 +487,15 @@ async def validate_url(
         raise VoicePlaybackError(
             f"voice URL host {target.host} did not resolve to any address"
         )
+    # The hard-deny layer applies to every resolved address,
+    # exempted host or not; one hard-denied address refuses the
+    # whole resolution, like any other blocked address.
+    for address in addresses:
+        reason = _hard_deny_reason(address)
+        if reason is not None:
+            raise VoiceUrlRejectedError(
+                f"voice URL host {target.host} is rejected: {reason}"
+            )
     if not target.private_allowed:
         for address in addresses:
             reason = blocked_reason(address)

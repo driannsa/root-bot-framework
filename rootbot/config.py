@@ -131,11 +131,20 @@ class BotConfig:
     # declared length is bounded by the idle timeout and the
     # playback lifecycle instead. The two timeouts bound the
     # connect and the gap between reads, never a whole track.
+    # voice_url_dns_timeout bounds name resolution on every
+    # fetch hop (the initial URL and every redirect), and the
+    # fetcher additionally runs at most 4 resolutions at once
+    # process-wide, so a hanging or slow resolver stalls neither
+    # one fetch nor a burst of them. Note allow_private_hosts
+    # never exempts the fetcher's hard-deny list (the link-local
+    # ranges and the well-known cloud metadata addresses): those
+    # stay blocked for allowlisted hosts too.
     allow_private_hosts: list[str] = field(default_factory=list)
     voice_url_ports: list[int] = field(default_factory=lambda: [80, 443])
     voice_url_max_bytes: int = 512 * 1024 * 1024
     voice_url_connect_timeout: float = 10.0
     voice_url_idle_timeout: float = 15.0
+    voice_url_dns_timeout: float = 5.0
     payload_dir: str | None = None
     owner_id: str | None = None
     auto_help: bool = True
@@ -225,7 +234,11 @@ class BotConfig:
                 "voice_url_max_bytes must be a positive integer, "
                 f"got {self.voice_url_max_bytes!r}"
             )
-        for key in ("voice_url_connect_timeout", "voice_url_idle_timeout"):
+        for key in (
+            "voice_url_connect_timeout",
+            "voice_url_idle_timeout",
+            "voice_url_dns_timeout",
+        ):
             value = getattr(self, key)
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise ConfigError(f"{key} must be a number, got {_type_name(value)}")
@@ -400,6 +413,7 @@ def load_config(env_file: str | None = None, json_file: str | None = None) -> Bo
         "voice_url_max_bytes",
         "voice_url_connect_timeout",
         "voice_url_idle_timeout",
+        "voice_url_dns_timeout",
         "payload_dir",
         "owner_id",
         "auto_help",
