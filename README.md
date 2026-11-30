@@ -44,7 +44,7 @@ Unofficial project, not affiliated with Root Communications, Inc.
 
 ## Architecture
 
-- `rootbot/bot.py`, `Bot`: the framework core. Owns the client,
+- `rootbot.core.bot`, `Bot`: the framework core. Owns the client,
   multi-community discovery and the polling loop; `@bot.command`
   decorator with typed `Context`, argument converters, per-user
   cooldowns, aliases, owner-only commands and auto-generated help;
@@ -52,37 +52,37 @@ Unofficial project, not affiliated with Root Communications, Inc.
   `on_voice_leave` via presence diffing, `on_tick`, `on_shutdown`);
   a middleware pipeline around dispatch. Handler errors are contained -
   the loop never dies from a command.
-- `rootbot/models.py`, typed dataclasses (`Message`, `Channel`,
+- `rootbot.core.models`, typed dataclasses (`Message`, `Channel`,
   `Community`, `User`, `Member`, `Role`, `VoiceMember`, `Track`) that
   also support dict-style access.
-- `rootbot/errors.py`, `RootBotError` hierarchy (`AuthError`,
+- `rootbot.errors`, `RootBotError` hierarchy (`AuthError`,
   `APIError`, `NotFoundError`, `ConfigError`, `TokenMissingError`,
   `ConversionError`).
-- `rootbot/config.py`, `BotConfig` + loading: `ROOT_TOKEN` from the
+- `rootbot.config`, `BotConfig` + loading: `ROOT_TOKEN` from the
   environment or a `.env` file, optional JSON config, validated.
-- `rootbot/client.py`, `RootApi`: authenticated calls to
+- `rootbot.adapters.root.client`, `RootApi`: authenticated calls to
   api.rootapp.com (GetSelf, ListMine/GetExtended discovery, chat
   List/Create/Edit/Delete/Pin, voice presence, SessionCreate), with
   bounded retries (exponential backoff + jitter) on transient failures.
-- `rootbot/chat.py`, `ChatWatcher`: polls every watched channel,
+- `rootbot.adapters.root.chat`, `ChatWatcher`: polls every watched channel,
   primes a seen-ID set at startup, routes messages per community.
-- `rootbot/cache.py`, bounded LRU entity cache for users, channels,
+- `rootbot.core.cache`, bounded LRU entity cache for users, channels,
   communities and members.
-- `rootbot/middleware.py`, middleware pipeline support, with logging
+- `rootbot.core.middleware`, middleware pipeline support, with logging
   and rate-limit middleware included.
-- `rootbot/converters.py`, argument converters (`5m` durations, int,
+- `rootbot.core.converters`, argument converters (`5m` durations, int,
   float, bool, raw string).
-- `rootbot/text.py`, long-message splitting (plain text only; the
+- `rootbot.core.text`, long-message splitting (plain text only; the
   framework never generates mention markup).
-- `rootbot/logging.py`, stdlib logging setup with a redaction filter
+- `rootbot.logging`, stdlib logging setup with a redaction filter
   that strips Bearer tokens and registered secrets from log records.
-- `rootbot/testing.py`, `FakeRootApi` + `FakeClock` for writing bot
+- `rootbot.testing`, `FakeRootApi` + `FakeClock` for writing bot
   tests with no network and no sleeping.
-- `rootbot/wire.py`, minimal protobuf + grpc-web framing, GUID codec.
-- `rootbot/music.py`, `Lavalink` client: track resolve/search and the
+- `rootbot.adapters.root.wire`, minimal protobuf + grpc-web framing, GUID codec.
+- `examples/musicbot/music.py`, `Lavalink` client: track resolve/search and the
   audio stream endpoint of a Lavalink sidecar with the youtube-source
   plugin (direct YouTube access from a server IP does not work).
-- `rootbot/voice.py`, `Player`: joins the LiveKit room from a
+- `rootbot.voice.player`, `Player`: joins the LiveKit room from a
   SessionCreate reply and publishes a mic track fed by ffmpeg PCM, with
   pause and volume. **Voice is an optional integration, not part of the
   core Bot**, the core skeleton is voice-free; only the music example
@@ -97,7 +97,7 @@ Unofficial project, not affiliated with Root Communications, Inc.
 The whole framework in one file (`examples/echobot/echobot.py`):
 
 ```python
-from rootbot.bot import Bot
+from rootbot.core.bot import Bot
 
 bot = Bot()
 
@@ -168,6 +168,20 @@ whole), `!pause`, `!resume`, `!skip`, `!stop`, `!queue`, `!np`, `!vol
 `!help`. The bot joins the voice channel the command author is sitting in
 (follow-me), only takes commands from members of its voice channel while
 playing, and leaves after 5 idle minutes.
+
+## Stability promise
+
+For the 0.x line the promise is light, and it covers three
+surfaces: the public API (the top-level `rootbot` exports plus
+the documented submodules), config keys, and the `rootbot`
+CLI's flags. Patch releases never break any of them. A break
+may land only at a minor bump, and only for something that
+shipped a deprecation warning one release ahead naming the
+replacement and the removal version. The plugin contract has
+its own mechanism (`PLUGIN_API_VERSION`).
+
+`rootbot.testing` is **provisional**: its doubles may change
+in any release, including a patch release.
 
 ## Tests
 

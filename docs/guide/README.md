@@ -93,12 +93,21 @@ bash examples/musicbot/serve.sh   # loads .env, runs the bot in foreground
 - In chat, `!ping` answers `pong`. Sit in a voice channel and
   `!play <song name>`, the bot joins *your* channel and plays.
 
+## Stability promise
+
+Patch releases never break the public API, config keys, or
+the `rootbot` CLI's flags; a break may land only at a minor
+bump, and only after a deprecation warning one release ahead.
+`rootbot.testing` is provisional and may change in any
+release. The full policy is in the README.
+
 ## Tests
 
 The repo ships a stubbed test suite (no network, no LiveKit):
 
 ```bash
-python3 tests/test_serve.py   # 62 checks
+python3 tests/contracts/test_framework.py   # ALL 82 checks
+python3 tests/contracts/test_serve.py       # ALL 150 checks
 ```
 
 It covers wire parsing of ListMine responses, watcher routing, follow-me,

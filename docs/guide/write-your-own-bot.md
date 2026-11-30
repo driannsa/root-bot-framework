@@ -29,7 +29,7 @@ export ROOT_TOKEN=<the captured token>
 `examples/echobot/echobot.py` is a complete bot:
 
 ```python
-from rootbot.bot import Bot
+from rootbot.core.bot import Bot
 
 bot = Bot()
 
@@ -67,6 +67,26 @@ python3 -m examples.echobot.echobot
 community the account belongs to, no ids to configure, primes the
 message history so old messages never replay as commands, and starts
 polling. Type `!ping` in any channel the alt can see: `pong`.
+
+### Running it with the `rootbot` command
+
+Any bot module can also run under the framework's generic
+runner, which is what the examples and the Docker image use:
+
+```bash
+rootbot doctor                                  # setup checks only, then stop
+rootbot serve examples/echobot/echobot.py      # or a module path: examples.echobot.echobot
+rootbot new mybot                               # a starter project that runs the same way
+```
+
+`serve` takes a module path or a `.py` file and uses its
+`bot` attribute (or a `create_bot()` factory). Startup runs
+the setup checks in error-table order and fails fast with a
+`[RB-E0xx]` message, never a traceback. Exit codes: **0** the
+bot ran and stopped cleanly; **1** a setup check failed (the
+message carries its RB-E id, see
+[Troubleshooting](/guide/troubleshooting)); **2** bad
+arguments or a target that does not load as a bot module.
 
 ## 3. Commands with metadata
 
@@ -112,7 +132,7 @@ them as best-effort. Cross-cutting behaviour goes in middleware,
 which wraps dispatch in registration order:
 
 ```python
-from rootbot.middleware import logging_middleware, rate_limit_middleware
+from rootbot.core.middleware import logging_middleware, rate_limit_middleware
 
 bot.use(logging_middleware())
 bot.use(rate_limit_middleware(limit=5, per_seconds=60))
