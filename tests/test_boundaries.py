@@ -112,10 +112,11 @@ def test_examples_use_only_public_api():
 # a VoiceConnection out of ctx._bot, is the cautionary tale; it was
 # replaced by the injected FakeVoiceBackend + preset_voice()).
 PRIVATE_ACCESS_EXCEPTIONS = {
-    ("_voice_members", "self._bot"): (
-        "the _BotDirectory discovery exception: the plugin context "
-        "has no discovery surface yet; pre-release item 3 removes it"
-    ),
+    # Pre-release item 3 removed the _BotDirectory exception that
+    # used to sit here ("_voice_members", "self._bot"): follow-me
+    # discovery now goes through ctx.voice.find_member, and the
+    # _DashboardIO watcher bundle went with it (ctx.pin /
+    # ctx.adopt_recent_messages). What remains is below.
     ("_player", "self._conn"): (
         "MusicPlugin.player reads the connection's player for the "
         "dashboard's paused flag and played-seconds, which the "
@@ -208,6 +209,38 @@ def current_surface():
                 entries[name] = name
         surface[module_name] = entries
     return surface
+
+
+def test_examples_do_not_reach_watcher_or_presence_internals():
+    """Pre-release item 3: the example's exceptions are gone.
+
+    The music plugin used to reach the Bot's chat watcher (the
+    dashboard bundle), its container map (dashboard validation)
+    and its _voice_members presence source (the directory
+    bundle). All three now go through the PluginContext
+    (ctx.adopt_recent_messages / ctx.pin / ctx.edit,
+    ctx.voice.find_member), so no example module may reference
+    any of them, as an attribute or a bare name. Prose in
+    docstrings and comments is not a reference; this scans the
+    AST, like the private-access test above.
+    """
+    banned = {"watcher", "container_map", "_voice_members"}
+    problems = []
+    for path in sorted(EXAMPLES.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr in banned:
+                problems.append(
+                    f"{path.relative_to(ROOT)}:{node.lineno} attribute .{node.attr}"
+                )
+            elif isinstance(node, ast.Name) and node.id in banned:
+                problems.append(
+                    f"{path.relative_to(ROOT)}:{node.lineno} name {node.id}"
+                )
+    assert not problems, (
+        "examples reach Bot internals the plugin context now covers:\n"
+        + "\n".join(problems)
+    )
 
 
 def test_public_api_snapshot():
