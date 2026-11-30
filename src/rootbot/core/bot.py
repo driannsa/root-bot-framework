@@ -48,7 +48,6 @@ from rootbot.errors import (
     PluginNotLoadedError,
     PluginSetupError,
     PluginTimeoutError,
-    PluginVersionError,
     RootBotError,
     TooManyWaitersError,
     WaitTimeoutError,
