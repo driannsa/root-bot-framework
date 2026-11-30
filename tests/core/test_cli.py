@@ -31,11 +31,22 @@ CLI_DIR = Path(rootbot.cli.__file__).parent
 @pytest.fixture(autouse=True)
 def _restore_warning_state():
     """serve installs the warnings-to-logging route globally
-    (that is its job); undo it after each test so the global
-    warnings state cannot leak into other suites' tests."""
+    (that is its job): it captures warnings into logging and
+    makes rootbot.logging configure the py.warnings logger
+    (a redacting handler, propagate off). Undo all of it after
+    each test so none of that state leaks into other suites'
+    tests (the phase 7 deprecation test configures the same
+    logger itself and must see it as it left it)."""
+    logger = logging.getLogger("py.warnings")
+    handlers = list(logger.handlers)
+    level, propagate = logger.level, logger.propagate
     yield
     logging.captureWarnings(False)
     warnings.resetwarnings()
+    logger.handlers[:] = handlers
+    logger.setLevel(level)
+    logger.propagate = propagate
+
 
 BOT_MODULE = "from rootbot import Bot\n\nbot = Bot()\n"
 FACTORY_MODULE = "from rootbot import Bot\n\n\ndef create_bot():\n    return Bot()\n"
