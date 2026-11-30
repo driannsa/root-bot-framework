@@ -48,9 +48,13 @@ def test_provider_urls(url):
     [
         "https://example.com/song.mp3",
         "https://notyoutube.com/watch?v=abc",
+        "https://evil-youtube.com/watch?v=abc",
         "https://youtube.com.evil.example/watch?v=abc",
         "https://youtu.be.evil.example/abc",
         "https://sub.youtu.be.evil.example/abc",
+        # Userinfo trick: the hostname is evil.example, not
+        # youtube.com, whatever the userinfo pretends.
+        "https://youtube.com@evil.example/watch?v=abc",
     ],
 )
 def test_non_provider_urls(url):
@@ -94,6 +98,18 @@ def test_direct_url_refused_before_resolver(monkeypatch):
     assert plugin._ctx.sent == [("chan", musicbot.DIRECT_URL_REPLY)]
 
 
+def test_userinfo_lookalike_refused_before_resolver(monkeypatch):
+    # https://youtube.com@evil.example/... is an evil.example
+    # URL wearing a youtube.com costume (the costume is the
+    # userinfo). The allowlist reads the real hostname, so the
+    # play is refused as a direct URL before any resolver runs.
+    plugin, seen = _run_play(
+        monkeypatch, {}, "https://youtube.com@evil.example/watch?v=abc"
+    )
+    assert seen == []
+    assert plugin._ctx.sent == [("chan", musicbot.DIRECT_URL_REPLY)]
+
+
 def test_direct_url_allowed_when_operator_enables(monkeypatch):
     plugin, seen = _run_play(
         monkeypatch,
@@ -122,6 +138,8 @@ def test_config_fetch_knobs_validate():
         BotConfig(voice_url_connect_timeout=0).validate()
     with pytest.raises(ConfigError, match="voice_url_idle_timeout"):
         BotConfig(voice_url_idle_timeout=-1).validate()
+    with pytest.raises(ConfigError, match="voice_url_dns_timeout"):
+        BotConfig(voice_url_dns_timeout=0).validate()
     custom = BotConfig(
         allow_private_hosts=["nas.lan"],
         voice_url_ports=[80, 443, 8443],
