@@ -31,14 +31,17 @@ from rootbot.core.plugins import (
     PluginState,
     VoiceConnection,
     _PluginRecord,
+    _VersionSetupError,
     check_framework_specifier,
     plugin_from_module,
 )
 from rootbot.core.text import sanitize_mentions, split_message
+from rootbot.diagnostics import SetupError, entry_for_id
 from rootbot.errors import (
     AuthError,
     ConfigError,
     ConversionError,
+    NetworkError,
     PluginConflictError,
     PluginDependencyError,
     PluginError,
@@ -870,10 +873,11 @@ class Bot:
                     f"plugin {name!r} has a non-integer api_version: {api_version!r}"
                 )
             if api_version != PLUGIN_API_VERSION:
-                raise PluginVersionError(
-                    f"plugin {name!r} declares plugin API version "
-                    f"{api_version}, but this framework speaks plugin "
-                    f"API version {PLUGIN_API_VERSION}"
+                raise _VersionSetupError(
+                    entry_for_id("RB-E010"),
+                    f"plugin {name!r} declares api_version "
+                    f"{api_version}, but this framework speaks "
+                    f"PLUGIN_API_VERSION {PLUGIN_API_VERSION}",
                 )
             spec = getattr(plugin, "requires_framework", None)
             if spec is None:
@@ -1215,7 +1219,13 @@ class Bot:
         factory = self.voice_player_factory
         if factory is not None:
             return factory(url, jwt)
-        from rootbot.voice.player import Player
+        try:
+            from rootbot.voice.player import Player
+        except ImportError as e:
+            # The player module imports livekit at its top: a
+            # missing voice extra is a setup failure (RB-E006),
+            # not a bare ModuleNotFoundError mid-join.
+            raise SetupError(entry_for_id("RB-E006"), str(e)) from e
 
         return Player(url, jwt)
 
@@ -2387,8 +2397,21 @@ class Bot:
                 record_dir=self.config.payload_dir,
             )
         api = self.api
-        self.self_id = api.self_id()
+        # The first live API call is where a bad token (RB-E002)
+        # or an unreachable Root (RB-E003) surfaces; translate
+        # both into the error table so startup fails with the
+        # stable ID and the fix, not the adapter's raw error.
+        try:
+            self.self_id = api.self_id()
+        except AuthError as e:
+            raise SetupError(entry_for_id("RB-E002"), str(e)) from e
+        except NetworkError as e:
+            raise SetupError(entry_for_id("RB-E003"), str(e)) from e
         self.communities, source = self.discover()
+        if not self.communities and not self.config.container_id:
+            # Nothing configured and nothing discovered: the bot
+            # has no community or container to listen to (RB-E012).
+            raise SetupError(entry_for_id("RB-E012"))
         self.watcher = ChatWatcher(api, self.container_map(), self.self_id)
         primed = self.watcher.prime()
         log.info(
@@ -2467,6 +2490,6 @@ class Bot:
             asyncio.run(self.start())
         except KeyboardInterrupt:
             pass
-        except (ConfigError, AuthError) as e:
+        except (ConfigError, AuthError, SetupError) as e:
             print(f"rootbot: cannot start: {e}", file=sys.stderr)
             raise SystemExit(1) from e

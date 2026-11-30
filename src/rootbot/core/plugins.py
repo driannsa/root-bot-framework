@@ -58,6 +58,7 @@ from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 from rootbot.core.models import Channel, Message, VoiceMember
 from rootbot.core.text import sanitize_mentions, split_message
+from rootbot.diagnostics import SetupError, entry_for_id
 from rootbot.errors import (
     PluginError,
     PluginNotLoadedError,
@@ -848,9 +849,10 @@ class VoiceFacade:
         self._check_loaded()
         name = self._record.name
         if name in self._bot.settings_for(community_id).disabled_plugins:
-            raise VoiceJoinError(
+            raise _JoinSetupError(
+                entry_for_id("RB-E013"),
                 f"plugin {name!r} is disabled in community "
-                f"{community_id!r}; it cannot join voice there"
+                f"{community_id!r}; it cannot join voice there",
             )
         existing = self._bot._voice_connections.get(community_id)
         if existing is not None and not existing._left:
@@ -882,9 +884,10 @@ class VoiceFacade:
                 f"{community_id!r} did not finish within {timeout}s"
             ) from e
         except Exception as e:
-            raise VoiceJoinError(
+            raise _JoinSetupError(
+                entry_for_id("RB-E013"),
                 f"plugin {name!r} could not join voice channel "
-                f"{channel_id!r} in community {community_id!r}: {e}"
+                f"{channel_id!r} in community {community_id!r}: {e}",
             ) from e
         conn = VoiceConnection(self._bot, name, community_id, channel_id, player)
         conn._loop = asyncio.get_running_loop()
@@ -1454,6 +1457,23 @@ class PluginContext:
             )
 
 
+class _VersionSetupError(SetupError, PluginVersionError):
+    """A plugin version failure (RB-E010 / RB-E011).
+
+    Dual inheritance, on the WaitTimeoutError precedent: the
+    load path's contract raises PluginVersionError, and the
+    Phase 7 wiring makes the same failure a SetupError from
+    the error table, so the operator sees the stable ID and
+    the table's fix-it message. Callers may catch either.
+    """
+
+
+class _JoinSetupError(SetupError, VoiceJoinError):
+    """A refused voice join (RB-E013): a VoiceJoinError that is
+    also the error table's SetupError, on the same precedent
+    as _VersionSetupError."""
+
+
 def check_framework_specifier(
     plugin_name: str, spec: str, framework_version: str
 ) -> None:
@@ -1474,21 +1494,24 @@ def check_framework_specifier(
     """
     cleaned = spec.strip()
     if not cleaned:
-        raise PluginVersionError(
+        raise _VersionSetupError(
+            entry_for_id("RB-E011"),
             f"plugin {plugin_name!r} has an empty requires_framework; "
-            f"a PEP 440 specifier is required (for example '>=0.2,<0.3')"
+            f"a PEP 440 specifier is required (for example '>=0.2,<0.3')",
         )
     try:
         specifier = SpecifierSet(cleaned, prereleases=True)
     except InvalidSpecifier as e:
-        raise PluginVersionError(
+        raise _VersionSetupError(
+            entry_for_id("RB-E011"),
             f"plugin {plugin_name!r} has a malformed requires_framework "
-            f"specifier {spec!r}: {e}"
+            f"specifier {spec!r}: {e}",
         ) from e
     if not specifier.contains(framework_version):
-        raise PluginVersionError(
+        raise _VersionSetupError(
+            entry_for_id("RB-E011"),
             f"plugin {plugin_name!r} requires framework {spec!r}, "
-            f"but this is rootbot {framework_version}"
+            f"but this is rootbot {framework_version}",
         )
 
 

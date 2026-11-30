@@ -9,7 +9,7 @@ from typing import Any
 
 from rootbot.core.models import Track
 from rootbot.diagnostics import SetupError, entry_for_id
-from rootbot.errors import APIError, NetworkError, ProtocolError, RateLimitError
+from rootbot.errors import APIError, ProtocolError, RateLimitError
 from rootbot.voice.session import OwnedProcess, spawn_process
 
 __all__ = ["Lavalink", "clean_query", "info_track", "youtube_id"]
@@ -168,6 +168,13 @@ class Lavalink:
                     service="lavalink",
                     method="loadtracks",
                 ) from e
+            if e.code in (401, 403):
+                # Lavalink refusing the password is a setup
+                # failure (RB-E008), not a generic API error.
+                raise SetupError(
+                    entry_for_id("RB-E008"),
+                    f"Lavalink answered HTTP {e.code} for the configured password",
+                ) from e
             raise APIError(
                 f"Lavalink request failed (HTTP {e.code})",
                 status=e.code,
@@ -175,10 +182,12 @@ class Lavalink:
                 method="loadtracks",
             ) from e
         except urllib.error.URLError as e:
-            raise NetworkError(
+            # An unreachable Lavalink is a setup failure
+            # (RB-E007): the operator's fix is to start Lavalink
+            # or correct the address, not to retry the track.
+            raise SetupError(
+                entry_for_id("RB-E007"),
                 f"Lavalink unreachable at {self.base_url}: {e.reason}",
-                service="lavalink",
-                method="loadtracks",
             ) from e
         except ValueError as e:
             raise ProtocolError(f"Lavalink returned an unreadable response: {e}") from e
