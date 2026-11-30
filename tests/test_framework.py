@@ -10,6 +10,11 @@ sys.modules.setdefault("livekit", types.ModuleType("livekit"))
 sys.modules.setdefault("livekit.rtc", types.ModuleType("livekit.rtc"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+# One check below imports the music example, which builds its
+# Lavalink client from the environment at import time and
+# refuses to start with no password configured (RB-E014).
+os.environ.setdefault("LAVALINK_PASSWORD", "test-only-lavalink-password")
+
 from rootbot.config import BotConfig, load_config
 from rootbot.converters import convert, parse_duration, parse_int
 from rootbot.core import wire

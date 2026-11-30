@@ -635,6 +635,7 @@ import logging
 from rootbot.config import dotenv_candidates, parse_dotenv
 from rootbot.converters import convert, parse_duration
 from rootbot.core import wire
+from rootbot.diagnostics import SetupError
 from rootbot.errors import ConversionError
 from rootbot.logging import RedactingFormatter, configure_logging
 from rootbot.music import Lavalink
@@ -765,7 +766,12 @@ def test_lavalink_password_from_file_and_env(tmp_path, monkeypatch):
         password_file=str(tmp_path / "missing"),
     )
     monkeypatch.delenv("LAVALINK_PASSWORD", raising=False)
-    assert empty.password() == ""
+    # No default password file remains: an unconfigured client
+    # no longer resolves to an empty password, it raises the
+    # RB-E014 setup error. available() still just reports False.
+    with pytest.raises(SetupError) as excinfo:
+        empty.password()
+    assert excinfo.value.error_id == "RB-E014"
     assert empty.available() is False
 
 
