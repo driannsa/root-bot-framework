@@ -15,9 +15,11 @@ https://github.com/driannsa/root-bot-framework/security/advisories/new
 
 Do not open a public issue for a vulnerability, and do not
 include anyone's Root token, Lavalink password, or other
-credentials in a report. A report with the framework version,
-the affected surface, and steps to reproduce is enough; expect
-an acknowledgement within a few days.
+credentials in a report. A report should contain the framework
+version, the affected surface, and steps to reproduce.
+Reports are handled on a best-effort basis by a single
+maintainer: there is no SLA for acknowledgement, triage, or
+a fix.
 
 ## What counts
 
@@ -56,8 +58,8 @@ never shared.
 
 ## Supported versions
 
-This project is pre-1.0. Security fixes land on the newest
-0.x release line; older lines are not patched. Under the
-light stability promise, a security fix may ship in a patch
-release, and anything that must break the API to be safe is
-called out in the changelog.
+This project is pre-1.0. Only the latest 0.x release line is
+supported: security fixes land there and nowhere else; older
+lines are not patched. Under the light stability promise, a
+security fix may ship in a patch release, and anything that
+must break the API to be safe is called out in the changelog.
