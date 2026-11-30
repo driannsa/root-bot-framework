@@ -17,7 +17,15 @@ all fetching instead:
   `GET /youtube/stream/<videoId>`, and piped into ffmpeg by the bot.
 
 Lavalink listens on `127.0.0.1:2333` only. Template and notes live in
-`deploy/lavalink/` in the repo.
+`deploy/lavalink/` in the repo. The template also disables
+Lavalink's own `http` and `local` sources
+(`lavalink.server.sources`): with the http source on, anything
+that can reach Lavalink could make it fetch arbitrary URLs
+through the host's network, and the local source would play
+files off the host's disk. The bot uses neither: provider
+tracks come from the youtube plugin, and direct URLs go
+through the framework's own fetcher (see "Which path guards
+what" in the plugin guide).
 
 ## Pieces
 

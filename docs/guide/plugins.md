@@ -302,9 +302,18 @@ await conn.leave()
   request carries no Authorization or Cookie header. Hosts named
   in `BotConfig.allow_private_hosts` (a list, empty by default)
   skip the public-address rule but are still resolved once and
-  pinned. Bodies are capped by `BotConfig.voice_url_max_bytes`
+  pinned. The exemption never covers the hard-deny list: the
+  link-local ranges (169.254.0.0/16 and fe80::/10) and the
+  well-known cloud metadata addresses (169.254.169.254,
+  169.254.170.2, fd00:ec2::254, 100.100.100.200 and
+  168.63.129.16) stay blocked for allowlisted hosts too, in
+  literal, resolved and embedded (IPv4-mapped, 6to4 and NAT64)
+  forms alike. Bodies are capped by `BotConfig.voice_url_max_bytes`
   (default 512 MiB); connect and idle reads are bounded by
-  `voice_url_connect_timeout` / `voice_url_idle_timeout`. HLS
+  `voice_url_connect_timeout` / `voice_url_idle_timeout`, and
+  resolution on every hop is bounded by
+  `voice_url_dns_timeout` (default 5 s), with at most 4
+  resolutions running at once. HLS
   and DASH playlists are rejected, not half-supported, and only
   identity Content-Encoding is accepted. Seeking stays an ffmpeg
   output seek over the pipe, which costs the same as it did when
@@ -339,6 +348,26 @@ and refreshes with `ctx.edit`. It used to be the documented
 exception, reaching the Bot's chat watcher and presence
 internals through bundles the serve composition injected; those
 bundles are gone.
+
+## Which path guards what
+
+The fetcher guards the URLs it fetches. Not every URL a bot
+plays is fetched by it: the music example's player splits its
+routes by URL kind, and the provider routes never pass through
+the fetcher. Read the guards per route, not per URL:
+
+| Route | What validates the URL | What opens the network | What the fetcher guards |
+| --- | --- | --- | --- |
+| Provider track via Lavalink (the music example's default) | The `play_url` syntax layer (scheme, userinfo, port, playlist path, literal address), plus the example's provider-host gate before resolution | The Lavalink server fetches provider media on its side; the bot itself only opens the localhost stream endpoint (via curl) | Nothing on this route: no framework fetch happens. The guards are the provider-host allowlist and Lavalink's own source configuration (the deploy template disables its http and local sources) |
+| Provider track via yt-dlp (Lavalink unavailable) | The same syntax layer and provider-host gate | yt-dlp itself, with its own DNS and redirect handling, run with `--no-playlist --ignore-config` | Nothing on this route either: yt-dlp's network handling is outside the fetcher. The guards are the provider-host allowlist and the hardened invocation |
+| Direct URL via the framework fetcher (any plugin on the framework player; the music example with `allow_direct_urls` enabled) | The full fetcher validation: syntax, one resolution per hop, every address public and hard-deny-checked, pinned connect, re-validated per redirect hop | The fetcher's own pinned sockets; ffmpeg receives only pipe bytes | Everything on this route: the SSRF policy, the hard-deny list, the DNS/connect/idle timeouts, the size cap and the parser limits |
+
+So a direct URL pasted into the music example (with the
+operator's `allow_direct_urls` on) is fetched by the third
+route and only that route: it never reaches yt-dlp or Lavalink
+for playback. A provider locator is never fetched by the
+framework at all; claiming the fetcher "protects playback"
+without naming the route is wrong in both directions.
 
 ## Message ownership
 
