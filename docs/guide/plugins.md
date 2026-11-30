@@ -70,12 +70,24 @@ it a plugin can:
 - send messages (`await ctx.send(container_id, text)`), through the
   bot's normal send path;
 - edit its own sent messages (`await ctx.edit(container_id,
-  message_id, text)`), scoped to the ids its own `send` calls
-  returned. The record of sent ids is bounded (the last 100 per
-  container) and in memory only: it does not persist across
-  restarts. Rapid successive edits to one message coalesce into a
-  single edit carrying the latest text;
+  message_id, text)`), scoped to the messages it owns (see
+  Message ownership below). The record of owned ids is bounded
+  (the last 100 per container) and in memory only: it does not
+  persist across restarts. Rapid successive edits to one message
+  coalesce into a single edit carrying the latest text;
+- pin its own messages (`await ctx.pin(container_id,
+  message_id)`), under the same ownership scoping as `edit`;
+- recover its own earlier messages (`await
+  ctx.adopt_recent_messages(container_id, limit=50)`), which
+  returns the bot's own recent messages in a container and
+  adopts their ids so `edit` and `pin` accept them: the restart
+  case, covered in Message ownership below;
 - use voice through `ctx.voice` (see Voice below);
+- read the bot account's own user id (`ctx.self_id`, valid once
+  the bot's session is established; accessing it earlier raises
+  `RuntimeError`) and a community's channels (`ctx.channels(
+  community_id)`, a read-only tuple snapshot; voice channels
+  carry type 4);
 - read per-community settings (`ctx.settings(community_id)`);
 - keep private state in `ctx.storage`, a key-value namespace that
   belongs to this plugin alone. Storage is non-persistent: it lives
@@ -311,20 +323,48 @@ await conn.leave()
   the other reasons are ENDED, STOPPED and FAILED.
 - **The facade also answers presence:** `await
   ctx.voice.members(community_id, channel_id)` lists a channel's
-  members, and `ctx.voice.connection(community_id)` returns the
-  plugin's live connection in a community, if any.
+  members, `await ctx.voice.find_member(community_id, user_id)`
+  finds which of a community's voice channels a user is in (the
+  follow-me lookup; the scan is bounded at
+  `MAX_VOICE_CHANNEL_SCAN` = 64 voice channels and costs one
+  presence read per scanned channel), and
+  `ctx.voice.connection(community_id)` returns the plugin's live
+  connection in a community, if any.
 
-One documented exception: the music plugin's pinned dashboard
-does not go through this facade or through `ctx.edit`. The
-dashboard adopts a message the bot sent in an earlier process
-(carrying its marker), which the in-memory `ctx.edit` record can
-never see, and pins it, which the context cannot do yet. A
-`ctx.pin(container_id, message_id) -> bool`, scoped like
-`ctx.edit` to the plugin's own sent messages, is proposed as a
-future additive member; until it is approved, the music plugin's
-dashboard keeps using the Bot-internal watcher path through a
-bundle the serve composition injects, and its behaviour is
-unchanged.
+The music plugin's pinned dashboard goes through this surface
+like everything else the plugin does: it adopts its earlier
+message with `ctx.adopt_recent_messages`, pins with `ctx.pin`
+and refreshes with `ctx.edit`. It used to be the documented
+exception, reaching the Bot's chat watcher and presence
+internals through bundles the serve composition injected; those
+bundles are gone.
+
+## Message ownership
+
+`ctx.edit` and `ctx.pin` act only on messages the plugin
+**owns**. A plugin owns:
+
+- every message id its own `ctx.send` calls returned this
+  session, and
+- its own earlier messages it has taken back through
+  `ctx.adopt_recent_messages`, which returns the bot account's
+  own messages among a container's recent history (author ==
+  `ctx.self_id`) and records their ids as owned.
+
+The owned-id record is bounded (the last 100 ids per container;
+older ids are evicted), in memory only, and dropped when the
+plugin unloads. It does not persist across restarts: a message
+sent by an earlier process is not editable or pinnable until
+the plugin adopts it. That is deliberate. Adoption is the one
+moment a plugin claims earlier messages, and it can only ever
+claim the bot's own.
+
+An id the plugin does not own, an id in a community where the
+plugin is disabled, and an edit or pin the API rejects all
+return `False` and are logged; they never raise. Ownership is
+attribution, not isolation: it keeps well-behaved plugins from
+rewriting each other's messages by accident, and it is not a
+security boundary (see the trust model above).
 
 ## Versioning
 
