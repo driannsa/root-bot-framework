@@ -226,16 +226,17 @@ def test_examples_do_not_reach_watcher_or_presence_internals():
     """
     banned = {"watcher", "container_map", "_voice_members"}
     problems = []
-    for path in sorted(EXAMPLES.rglob("*.py")):
+    for path in sorted((REPO_ROOT / "examples").rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute) and node.attr in banned:
                 problems.append(
-                    f"{path.relative_to(ROOT)}:{node.lineno} attribute .{node.attr}"
+                    f"{path.relative_to(REPO_ROOT)}:{node.lineno} "
+                    f"attribute .{node.attr}"
                 )
             elif isinstance(node, ast.Name) and node.id in banned:
                 problems.append(
-                    f"{path.relative_to(ROOT)}:{node.lineno} name {node.id}"
+                    f"{path.relative_to(REPO_ROOT)}:{node.lineno} name {node.id}"
                 )
     assert not problems, (
         "examples reach Bot internals the plugin context now covers:\n"
