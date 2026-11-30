@@ -63,7 +63,8 @@ def _normalise(text: str) -> str:
 
 
 def _extract_block(text: str, where: str) -> str:
-    assert BEGIN in text and END in text, f"TERMS-NOTICE markers missing in {where}"
+    assert BEGIN in text, f"TERMS-NOTICE begin marker missing in {where}"
+    assert END in text, f"TERMS-NOTICE end marker missing in {where}"
     return text.split(BEGIN, 1)[1].split(END, 1)[0]
 
 
