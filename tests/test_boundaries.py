@@ -18,6 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 PUBLIC_MODULES = [
     "rootbot",
     "rootbot.adapters.root.client",
+    "rootbot.cli",
     "rootbot.clock",
     "rootbot.community_settings",
     "rootbot.config",

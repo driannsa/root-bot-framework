@@ -40,7 +40,7 @@ with:
 Bodies are hand-encoded protobuf. Root identifies communities, channels,
 users, and messages with GUIDs, encoded as a two-`fixed64` message (each
 half is the little-endian storage of the big-endian u64 of that GUID
-half). `rootbot/wire.py` implements just enough protobuf and grpc-web
+half). `rootbot.adapters.root.wire` implements just enough protobuf and grpc-web
 framing for all of this, there is no protobuf dependency.
 
 Two protocol quirks the library handles for you:

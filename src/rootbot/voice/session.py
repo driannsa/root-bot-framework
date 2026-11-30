@@ -24,7 +24,16 @@ from enum import StrEnum
 from typing import IO, Any, Protocol, runtime_checkable
 
 from rootbot.core.models import Track
+from rootbot.diagnostics import SetupError, entry_for_id
 from rootbot.errors import ConfigError
+
+
+class _FfmpegSetupError(SetupError, ConfigError):
+    """Missing ffmpeg (RB-E005): a ConfigError (the type this
+    module has always raised for it) that is also the error
+    table's SetupError, on the WaitTimeoutError dual-inheritance
+    precedent."""
+
 
 __all__ = [
     "AudioSource",
@@ -54,12 +63,7 @@ def require_ffmpeg() -> str:
     """
     path = shutil.which("ffmpeg")
     if path is None:
-        raise ConfigError(
-            "ffmpeg is required for voice playback but was not found "
-            "on PATH. Install it with: apt install ffmpeg "
-            "(Debian/Ubuntu), brew install ffmpeg (macOS), or "
-            "winget install ffmpeg (Windows)."
-        )
+        raise _FfmpegSetupError(entry_for_id("RB-E005"))
     return path
 
 

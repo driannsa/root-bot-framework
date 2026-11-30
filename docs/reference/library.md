@@ -15,15 +15,15 @@ library except `voice.py`, which uses the LiveKit Python SDK
 For the exact signature of every public symbol, see the
 [API Reference](/reference/api).
 
-## `rootbot.bot`
+## `rootbot.core.bot`
 
 `Bot`, the framework core. It owns the API client, multi-community
 discovery (ListMine, with a config fallback) and the polling loop, and
-is deliberately **voice-free**: voice lives in `rootbot.voice` and is
+is deliberately **voice-free**: voice lives in `rootbot.voice.session` and `rootbot.voice.player` and is
 used only by the music example.
 
 ```python
-from rootbot.bot import Bot
+from rootbot.core.bot import Bot
 
 bot = Bot()   # token from ROOT_TOKEN or .env; or Bot(token=..., config=...)
 ```
@@ -33,15 +33,15 @@ bot = Bot()   # token from ROOT_TOKEN or .env; or Bot(token=..., config=...)
 | `@bot.command(name=None, brief="", usage="", cooldown=0.0, aliases=(), owner_only=False)` | Register an async command handler. The handler receives a `Context`. `cooldown` is per-user seconds (0 = none); `owner_only` restricts the command to `BotConfig.owner_id`. A built-in `help` command is auto-registered at startup when `auto_help` is on and no `help` command exists, it is generated from the registered commands' names, briefs and usages. |
 | `@bot.event` / `@bot.on(name)` | Register an event handler: `on_ready(bot)`, `on_message(message)`, `on_voice_join(member)` / `on_voice_leave(member)` (presence diffing over `WebRtcGrpcService/List`, polling-based, best-effort, only polled when a handler is registered), `on_tick(bot)` (each loop iteration), `on_shutdown(bot)`. |
 | `bot.before_dispatch(fn)` / `bot.after_dispatch(fn)` | Hooks around command dispatch. A before-hook returning `False` vetoes the command. |
-| `bot.use(middleware)` | Append a middleware to the dispatch pipeline (see `rootbot.middleware`). Middleware compose in registration order around the handler. |
+| `bot.use(middleware)` | Append a middleware to the dispatch pipeline (see `rootbot.core.middleware`). Middleware compose in registration order around the handler. |
 | `bot.run()` / `await bot.start()` / `bot.stop()` | Blocking run (asyncio), async start, graceful stop. The loop polls all watched containers, dispatches fresh messages, rescans communities every `rescan_seconds`, and survives handler and poll errors (both are logged, never fatal). |
 | `bot.discover()` | Refresh community/channel discovery → `(communities, source)` where source is `"api"` or `"config"`. Results also fill the entity cache. |
 | `bot.get_channel(id)` / `bot.get_community(id)` / `await bot.fetch_channel(community_id, channel_id)` | Entity lookup: cache first, then discovered state; `fetch_channel` falls back to the API. |
 | `bot.say(container_id, text)` | Send plain text to a container, split at `message_limit`. |
 | `bot.help_text()` | The generated help listing. |
-| `Context` | What handlers receive: `message` (a `Message` model), `command`, `args` (raw string), `arg_list`, `author_id`, `container_id`, `community_id`, `channel` / `community` properties, `reply(text)`, `send(container_id, text)`, and converters `arg_int(i)`, `arg_float(i)`, `arg_bool(i)`, `arg_duration(i)` (raise `ConversionError` on bad input, which dispatch turns into a short `Invalid argument:` reply). Args tolerate Root's link markup (a pasted URL arrives as `[url](root://…)`; `rootbot.music.clean_query` unwraps it). |
+| `Context` | What handlers receive: `message` (a `Message` model), `command`, `args` (raw string), `arg_list`, `author_id`, `container_id`, `community_id`, `channel` / `community` properties, `reply(text)`, `send(container_id, text)`, and converters `arg_int(i)`, `arg_float(i)`, `arg_bool(i)`, `arg_duration(i)` (raise `ConversionError` on bad input, which dispatch turns into a short `Invalid argument:` reply). Args tolerate Root's link markup (a pasted URL arrives as `[url](root://…)`; `clean_query` in the music example (`examples/musicbot/music.py`) unwraps it). |
 
-## `rootbot.models`
+## `rootbot.core.models`
 
 Typed dataclasses returned at every user-facing boundary. Each also
 supports dict-style access (`msg["content"]`, `"id" in msg`,
@@ -84,7 +84,7 @@ merges env + an optional JSON file (unknown JSON keys land in
 `BotConfig.extra`). `ROOTBOT_OWNER_ID` sets the owner from the
 environment.
 
-## `rootbot.converters`
+## `rootbot.core.converters`
 
 `parse_int`, `parse_float`, `parse_bool`, `parse_duration`,
 `parse_str`, and `convert(kind, text)`. Durations accept a bare number
@@ -92,7 +92,7 @@ environment.
 `s`, `m`, `h`, `d`). Bad input raises `ConversionError` with a message
 that names the expected form.
 
-## `rootbot.middleware`
+## `rootbot.core.middleware`
 
 A middleware is `async def mw(ctx, nxt)`, call `await nxt()` to run
 the rest of the pipeline (and ultimately the handler), or return
@@ -102,14 +102,14 @@ framework logger) and `rate_limit_middleware(limit=5, per_seconds=60,
 clock=None, reply=None)` (sliding window per command+user; the clock
 is injectable so tests never sleep).
 
-## `rootbot.cache`
+## `rootbot.core.cache`
 
 `EntityCache(maxsize=1024)`, a bounded LRU cache keyed by
 (kind, id), with typed helpers `put_user/get_user`,
 `put_channel/get_channel`, `put_community/get_community`,
 `put_member/get_member`, plus `discard`, `clear` and `len()`.
 
-## `rootbot.text`
+## `rootbot.core.text`
 
 `split_message(text, limit=2000)`, split a long reply into chunks of
 at most `limit` chars, preferring newline breaks, then spaces, then a
@@ -158,12 +158,12 @@ little-endian storage of the big-endian u64 of that GUID half.
 | `grpc_frame(payload)` | Wrap a payload in a grpc-web data frame. |
 | `grpc_deframe(data)` | Extract the data-frame payload from a grpc-web response body. |
 
-## `rootbot.client`
+## `rootbot.adapters.root.client`
 
 `RootApi`, authenticated calls to `https://api.rootapp.com`.
 
 ```python
-from rootbot.client import RootApi
+from rootbot.adapters.root.client import RootApi
 
 api = RootApi(token)   # token: the account's Bearer token, no "Bearer " prefix
 ```
@@ -207,7 +207,7 @@ watcher = ChatWatcher(api, containers, self_id)
 | `send(container_id, text)` | Send a message into a watched container (looks up its community). Returns the new message id. |
 | `edit(container_id, message_id, text)` / `pin(container_id, message_id)` / `pins(container_id)` | Edit / pin / list pins in a watched container. |
 
-## `rootbot.voice`
+## `rootbot.voice.player`
 
 `Player`, one LiveKit room connection publishing one audio track.
 Audio format throughout: **48 kHz, mono, s16le PCM, 20 ms frames**
@@ -215,7 +215,7 @@ Audio format throughout: **48 kHz, mono, s16le PCM, 20 ms frames**
 `CHANNELS = 1`, `FRAME_MS = 20`, `SAMPLES_PER_FRAME = 960`.
 
 ```python
-from rootbot.voice import Player
+from rootbot.voice.player import Player
 
 player = Player(url, jwt)   # url + jwt from RootApi.session_create()
 await player.connect()
@@ -239,9 +239,9 @@ await player.connect()
 `scale_pcm(data, gain)`, module-level helper: multiply s16le samples by
 `gain`, clamping to int16 range.
 
-## `rootbot.music`
+## The music example (`examples/musicbot/music.py`)
 
-YouTube/Lavalink helpers.
+YouTube/Lavalink helpers, part of the reference example (not the framework package).
 
 | Function / member | Behaviour |
 | --- | --- |

@@ -113,3 +113,39 @@ ssh root@your-vps "cp -a /opt/rootbot /opt/rootbot.bak-$(date +%F)"
 To roll back: stop `rootbot-musicbot`, move the backup directory back
 into place, `systemctl daemon-reload` (in case units changed), and start
 the service again.
+
+## Docker (compose)
+
+The repository root carries a `Dockerfile` and `compose.yml`
+for the same deployment, for hosts where containers are
+preferred over systemd:
+
+```bash
+cp config.example.json config.json   # fill in your community/container ids
+mkdir -p data && cp config.json data/config.json
+cat > .env <<'ENV'
+ROOT_TOKEN=<the bot account's token>
+LAVALINK_PASSWORD=<a password you choose>
+ENV
+docker compose up -d --build
+```
+
+The constraints are part of the design, not defaults to relax:
+
+- **Local build only.** The bot image builds from the
+  `Dockerfile`; nothing is pushed to a registry.
+- **No default Lavalink password.** Compose refuses to start
+  unless `ROOT_TOKEN` and `LAVALINK_PASSWORD` are set in the
+  environment or the `.env` file; the same password value is
+  handed to Lavalink and to the bot.
+- **Lavalink is not published.** It has no host ports; only
+  the bot container can reach it, on the compose network. Its
+  `http` and `local` sources are disabled, and the
+  youtube-source plugin jar goes in the `lavalink-plugins`
+  volume (see the Lavalink guide for building it).
+- **Health is a heartbeat file.** The bot's wrapper touches
+  `/app/data/heartbeat` while the bot process lives; the
+  healthcheck fails once the file goes stale.
+- **Settings live on the `rootbot-data` volume**
+  (`config.json`, the framework settings file), never in the
+  image.

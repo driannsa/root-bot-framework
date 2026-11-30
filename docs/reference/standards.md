@@ -14,7 +14,7 @@ code honestly: done, or deferred with the reason.
 
 | Standard | Where it lives |
 | --- | --- |
-| §1 Type safety | Dataclass models (`rootbot/models.py`) at every user-facing boundary; type hints across `rootbot/`; `mypy` strict-ish passes clean in CI. |
+| §1 Type safety | Dataclass models (`rootbot.core.models`) at every user-facing boundary; type hints across `rootbot/`; `mypy` strict-ish passes clean in CI. |
 | §2 Design principles | Small single-purpose modules, no comments, readable-first code; the core depends only on the standard library. |
 | §3 Architecture | Adapter isolation: all Root wire knowledge is in `wire.py` + `client.py`; the core (`bot.py`) never touches protobuf. |
 | §4 Modularity | Commands, events, hooks and middleware are the extension points; examples prove the core is bot-agnostic (echo, mod, music). |
@@ -22,8 +22,8 @@ code honestly: done, or deferred with the reason.
 | §6 Events & commands | Decorator registration, typed `Context`, argument converters (duration/int/float/bool/str), configurable prefix, aliases, per-user cooldowns, owner-only commands, auto-generated help from command metadata. |
 | §7 Async | Single asyncio loop; blocking API calls are the client's concern; handlers are coroutines; the loop isolates handler failures. |
 | §8 Error handling | `RootBotError` hierarchy; handler/command error isolation (a raising handler is logged and optionally answered, never fatal); bounded client retries with exponential backoff + jitter on transient failures; explicit 30 s request timeouts. |
-| §12 Configuration | Env / `.env` / JSON layering in `rootbot/config.py`, validated up front, clear missing-token error with a hint. |
-| §13 Logging | Stdlib logging via `rootbot/logging.py`; a redaction filter strips Bearer tokens and registered secrets from every record. |
+| §12 Configuration | Env / `.env` / JSON layering in `rootbot.config`, validated up front, clear missing-token error with a hint. |
+| §13 Logging | Stdlib logging via `rootbot.logging`; a redaction filter strips Bearer tokens and registered secrets from every record. |
 | §15 Code quality | `ruff` (format + lint) and `mypy` configured in `pyproject.toml` and enforced by `.github/workflows/ci.yml` on every push. |
 | §17 API reference | The full per-symbol [API Reference](/reference/api) is published. The standard tags the full reference set [Later]; the API reference was pulled forward from [Later] and delivered now. |
 | §21 Networking (core) | Timeouts explicit, retries bounded, failures mapped to typed errors; unknown payload fields never crash parsing (tested). |

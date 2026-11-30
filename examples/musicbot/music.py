@@ -14,6 +14,23 @@ from rootbot.voice.session import OwnedProcess, spawn_process
 
 __all__ = ["Lavalink", "clean_query", "info_track", "youtube_id"]
 
+
+class _LavalinkUnreachableError(SetupError, NetworkError):
+    """RB-E007: Lavalink unreachable.
+
+    Dual inheritance, on the WaitTimeoutError precedent: the
+    error table's SetupError, and the NetworkError this client
+    has always raised for a dead Lavalink, so existing callers
+    catching NetworkError keep working.
+    """
+
+    def __init__(self, detail: str) -> None:
+        SetupError.__init__(self, entry_for_id("RB-E007"), detail)
+        self.status = None
+        self.service = "lavalink"
+        self.method = "loadtracks"
+
+
 URL_RE = re.compile(r"https?://[^\s\]\)>\"']+")
 MD_LINK_RE = re.compile(r"^\[([^\]]*)\]\([^)]*\)\s*$")
 
@@ -168,6 +185,13 @@ class Lavalink:
                     service="lavalink",
                     method="loadtracks",
                 ) from e
+            if e.code in (401, 403):
+                # Lavalink refusing the password is a setup
+                # failure (RB-E008), not a generic API error.
+                raise SetupError(
+                    entry_for_id("RB-E008"),
+                    f"Lavalink answered HTTP {e.code} for the configured password",
+                ) from e
             raise APIError(
                 f"Lavalink request failed (HTTP {e.code})",
                 status=e.code,
@@ -175,10 +199,11 @@ class Lavalink:
                 method="loadtracks",
             ) from e
         except urllib.error.URLError as e:
-            raise NetworkError(
-                f"Lavalink unreachable at {self.base_url}: {e.reason}",
-                service="lavalink",
-                method="loadtracks",
+            # An unreachable Lavalink is a setup failure
+            # (RB-E007): the operator's fix is to start Lavalink
+            # or correct the address, not to retry the track.
+            raise _LavalinkUnreachableError(
+                f"Lavalink unreachable at {self.base_url}: {e.reason}"
             ) from e
         except ValueError as e:
             raise ProtocolError(f"Lavalink returned an unreadable response: {e}") from e

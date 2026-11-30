@@ -61,6 +61,9 @@
   "RetryPolicy": "RetryPolicy(max_attempts: int = 3, base_delay: float = 0.5, max_delay: float = 8.0) -> None",
   "RootApi": "RootApi(token: str, retry: rootbot.adapters.root.client.RetryPolicy | None = None, sleep: collections.abc.Callable[[float], None] | None = None, rand: collections.abc.Callable[[], float] | None = None, timeout: float = 30, record_dir: str | None = None)"
  },
+ "rootbot.cli": {
+  "main": "main(argv: collections.abc.Sequence[str] | None = None) -> int"
+ },
  "rootbot.clock": {
   "CallableClock": "CallableClock(fn: collections.abc.Callable[[], float]) -> None",
   "Clock": "Clock(*args, **kwargs)",

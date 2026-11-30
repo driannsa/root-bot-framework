@@ -5,8 +5,9 @@ for the setup failures a new operator can hit. Each entry
 carries a stable ID (RB-E001...), the condition that produces
 it, and the message the operator sees: what is wrong and how
 to fix it. The guide's troubleshooting page is generated from
-this table (a later step), and serve startup / the future
-``rootbot doctor`` command run :func:`run_preflight`, which
+this table (scripts/generate_troubleshooting.py), and serve
+startup / the ``rootbot doctor`` command run
+:func:`run_preflight`, which
 evaluates the entries that can be checked locally, in table
 order, and fails fast with the table's own error.
 
@@ -333,8 +334,8 @@ def run_preflight(config: BotConfig | None = None) -> None:
 
     Raises :class:`SetupError` for the FIRST failing check and
     returns None when every checkable entry passes. This is
-    the function serve startup and the future ``rootbot
-    doctor`` command call before doing any network work, so a
+    the function serve startup and the ``rootbot doctor``
+    command call before doing any network work, so a
     broken setup fails with one clear, ID-carrying message
     instead of a traceback deep inside startup.
     """

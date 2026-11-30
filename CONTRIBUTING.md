@@ -82,10 +82,28 @@ be event-based (never a fixed budget of sleeps or yields;
 this project has been bitten by that flake family more than
 once).
 
-<!-- GATE COMMANDS PENDING: the exact gate command block goes
-     here after the repository restructure settles the final
-     module layout. Until then, ask a maintainer for the
-     current commands. -->
+## The gate commands
+
+Run the whole suite from the repository root before pushing;
+CI runs the same commands (plus the per-version matrix, the
+Windows voice-pipe job, and the dependency audit):
+
+```bash
+ruff format --check src/rootbot examples tests
+ruff check src/rootbot examples tests
+mypy src/rootbot/
+lint-imports
+pytest --cov=rootbot
+python tests/contracts/test_framework.py   # must end: ALL 82 checks passed
+python tests/contracts/test_serve.py       # must end: ALL 150 checks passed
+python scripts/generate_troubleshooting.py --check
+gitleaks detect
+```
+
+The coverage floor (84%) lives in `pyproject.toml` and only
+ever moves up. The standalone suites print their check counts
+because the counts themselves are the contract: a change that
+silently drops a check is a failing change.
 
 ## A note on scope
 

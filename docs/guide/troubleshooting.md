@@ -116,3 +116,99 @@ the startup line for the discovery error.
   message ids and newest-first List responses. If the bot replays old
   commands after a restart, the seen-ID priming at startup is the thing
   to check.
+
+<!-- BEGIN GENERATED: setup errors (scripts/generate_troubleshooting.py) -->
+
+## Setup errors (the RB-E table)
+
+Setup failures carry a stable ID from the framework's error
+table. `rootbot doctor` and `rootbot serve` print the first
+failing check in this shape; the IDs never change or get
+reused. This section is generated from the table in
+`rootbot.diagnostics`; do not edit it by hand.
+
+### RB-E001: missing_token
+
+**When:** No token in the environment, in a .env file, or in the configuration.
+
+**Message:** No Root token was found. Set the ROOT_TOKEN environment variable, or put ROOT_TOKEN in a .env file (see .env.example), then try again. Use the token of the bot's throwaway Root account, never your main account.
+
+### RB-E002: bad_token
+
+**When:** Root's API answers HTTP 401 or 403 for the configured token.
+
+**Message:** Root rejected the token (HTTP 401/403): it is invalid, expired, or belongs to a different account. Capture a fresh token for the bot account, update ROOT_TOKEN, and try again.
+
+### RB-E003: root_unreachable
+
+**When:** Connecting to Root's API fails (DNS, connection or TLS) until the retry bound is exhausted.
+
+**Message:** Root's API could not be reached. Check this machine's internet connection and any proxy settings, then try again. If Root itself is down, wait and retry later.
+
+### RB-E004: invalid_config
+
+**When:** Configuration validation rejects the configuration, or the config file does not contain a JSON object.
+
+**Message:** The configuration is invalid: {detail}. Fix the named value and try again; config.example.json shows every key with a valid value.
+
+### RB-E005: no_ffmpeg
+
+**When:** No ffmpeg binary is found on PATH.
+
+**Message:** ffmpeg was not found on PATH; voice playback cannot work without it. Install ffmpeg (Windows: winget install ffmpeg; Debian/Ubuntu: apt install ffmpeg; macOS: brew install ffmpeg) and try again.
+
+### RB-E006: voice_extra_missing
+
+**When:** Voice is used but the livekit package is not installed.
+
+**Message:** Voice support needs the livekit package, which is not installed. Install the voice extra with: pip install "rootbot-framework[voice]" and try again.
+
+### RB-E007: lavalink_unreachable
+
+**When:** Connecting to the configured Lavalink server fails.
+
+**Message:** The Lavalink server could not be reached. Check that Lavalink is running and that the host and port in the music configuration point at it, then try again.
+
+### RB-E008: lavalink_wrong_password
+
+**When:** Lavalink answers HTTP 401 for the configured password.
+
+**Message:** Lavalink rejected the configured password (HTTP 401). Make the password in the bot's music configuration match the one in Lavalink's application.yml, then try again.
+
+### RB-E009: python_too_old
+
+**When:** The running interpreter is older than Python 3.11.
+
+**Message:** This Python is too old: the framework needs Python 3.11 or newer. Install a newer Python, recreate the virtual environment with it, and try again.
+
+### RB-E010: plugin_api_version_mismatch
+
+**When:** A plugin's declared api_version does not equal the framework's PLUGIN_API_VERSION.
+
+**Message:** A plugin declares an api_version that does not match this framework's plugin API version. Update the plugin to the current plugin API, or install a framework release the plugin was written for.
+
+### RB-E011: plugin_requires_framework_mismatch
+
+**When:** A plugin's requires_framework range does not include the framework's version.
+
+**Message:** A plugin's requires_framework range does not include this framework's version. Update the plugin (or its range, if you maintain it), or install a framework version inside the range.
+
+### RB-E012: community_container_unset
+
+**When:** The bot starts with no community_id and no container_id configured.
+
+**Message:** No community or container is configured, so the bot does not know where to listen. Set community_id and container_id in the configuration, then try again.
+
+### RB-E013: voice_join_refused
+
+**When:** A voice join is refused: the account is not a member of the community, the plugin is disabled there, or the community's one voice connection is already held.
+
+**Message:** The voice join was refused for this community. Check that the bot account is a member of the community, that the plugin is not disabled there, and that no other plugin is already connected, then try again.
+
+### RB-E014: lavalink_password_unconfigured
+
+**When:** A Lavalink password is resolved with no password from any source: no explicit value, no LAVALINK_PASSWORD environment variable, and no password file from an explicitly configured path.
+
+**Message:** No Lavalink password is configured. Set the LAVALINK_PASSWORD environment variable, or set LAVALINK_PASSWORD_FILE to the path of a file containing the password (or pass a password or password_file to the Lavalink client directly), then try again. There is no default password file.
+
+<!-- END GENERATED: setup errors -->

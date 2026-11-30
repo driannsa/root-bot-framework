@@ -366,7 +366,7 @@ def test_player_to_pcm_without_ffmpeg_is_a_clear_error(monkeypatch):
         EXIT_CHILD, name="producer", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
     )
     try:
-        with pytest.raises(ConfigError, match="ffmpeg is required"):
+        with pytest.raises(ConfigError, match="RB-E005"):
             player.to_pcm(producer.stdout)
     finally:
         producer.stop()

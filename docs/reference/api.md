@@ -28,7 +28,7 @@ Bot(token: str | None = None, api: RootApi | None = None,
 
 The framework core. Owns the API client, multi-community discovery and
 the polling loop, and dispatches chat commands to registered handlers.
-The core is voice-free: voice lives in `rootbot.voice`.
+The core is voice-free: voice lives in `rootbot.voice.session` and `rootbot.voice.player`.
 
 Parameters:
 
@@ -365,7 +365,7 @@ least one voice handler is registered.
 ## Models
 
 Typed dataclasses returned at every user-facing boundary, defined in
-`rootbot.models`. Each one also supports dict-style access through
+`rootbot.core.models`. Each one also supports dict-style access through
 `DictBridge`: `msg["content"]`, `"id" in msg`, `msg.get("id")`,
 `msg.keys()` and `msg.to_dict()`. Models marked with `from_dict` have a
 classmethod that builds one from a plain dict, ignoring unknown keys,
@@ -602,7 +602,7 @@ Returns the `.env` paths `load_token` searches, in order.
 
 ## Converters
 
-Defined in `rootbot.converters`. Every converter raises
+Defined in `rootbot.core.converters`. Every converter raises
 `ConversionError` on bad input. These back the `Context.arg_*`
 methods, and can also be called directly.
 
@@ -661,7 +661,7 @@ The identity converter. Returns `text` unchanged.
 
 ## Middleware
 
-Defined in `rootbot.middleware`. A middleware is an async callable
+Defined in `rootbot.core.middleware`. A middleware is an async callable
 with the signature `(ctx, nxt)`: call `await nxt()` to run the rest of
 the pipeline and ultimately the handler, or return without calling it
 to veto the command. Register middleware with `Bot.use`.
@@ -777,7 +777,7 @@ Builds a `VoiceMember` model for presence scripting.
 
 ## Client
 
-Defined in `rootbot.client`. `RootApi` speaks grpc-web to
+Defined in `rootbot.adapters.root.client`. `RootApi` speaks grpc-web to
 `https://api.rootapp.com` with the account's Bearer token and
 hand-encoded protobuf bodies. Requests time out after 30 seconds.
 
@@ -948,8 +948,8 @@ random source.
 
 ## Music and voice
 
-Optional modules. `rootbot.music` uses only the standard library;
-`rootbot.voice` needs the LiveKit Python SDK (`livekit`), which is an
+Optional modules. The music example's helpers (`examples/musicbot/music.py`) use only the standard library;
+`rootbot.voice.player` needs the LiveKit Python SDK (`livekit`), which is an
 optional dependency of the package.
 
 ### Lavalink
@@ -1068,7 +1068,7 @@ Player(url: str, jwt: str)
 ```
 
 One LiveKit room connection publishing one audio track, from
-`rootbot.voice`. `url` and `jwt` come from `RootApi.session_create`.
+`rootbot.voice.player`. `url` and `jwt` come from `RootApi.session_create`.
 Audio throughout is 48 kHz, mono, s16le PCM in 20 ms frames (module
 constants `SAMPLE_RATE = 48000`, `CHANNELS = 1`, `FRAME_MS = 20`,
 `SAMPLES_PER_FRAME = 960`). Public attributes include `gain` (1.0 is
@@ -1172,13 +1172,13 @@ Stops the current track and leaves the room.
 scale_pcm(data: bytes, gain: float) -> bytes
 ```
 
-Module-level helper in `rootbot.voice`. Multiplies s16le samples by
+Module-level helper in `rootbot.voice.player`. Multiplies s16le samples by
 `gain`, clamping to the int16 range. This is how `Player.gain` is
 applied, per frame.
 
 ## Entity cache
 
-Exported from `rootbot` and defined in `rootbot.cache`.
+Exported from `rootbot` and defined in `rootbot.core.cache`.
 
 ### EntityCache
 
