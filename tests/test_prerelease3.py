@@ -256,7 +256,7 @@ def test_self_id_before_session_raises():
         bot = _bot(self_id=None)
         plugin = await _loaded(bot)
         with pytest.raises(RuntimeError, match="session is not established"):
-            plugin.ctx.self_id
+            _ = plugin.ctx.self_id
         # Adoption cannot recognise own messages without it either.
         with pytest.raises(RuntimeError, match="session is not established"):
             await plugin.ctx.adopt_recent_messages(TA)
