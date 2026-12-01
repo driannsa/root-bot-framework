@@ -254,6 +254,37 @@ def test_player_stop_current_on_loop_does_not_stall_ticker():
         feed.stop()
 
 
+def test_play_process_released_by_on_loop_stop_current():
+    player = Player("wss://fake.invalid", "jwt")
+    # An idle child: it writes nothing, so play_process parks in
+    # a read on its stdout - the interleaving where the stop's
+    # stdout close must not deadlock against the pending read.
+    proc = spawn_process(
+        SLEEP_CHILD,
+        name="idle-proc",
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    pid = proc.pid
+
+    async def scenario():
+        await player.connect()
+        play_task = asyncio.create_task(player.play_process(proc))
+        await asyncio.sleep(0.3)  # play_process is blocked reading
+        player.stop_current()
+        # Ends promptly and cleanly: no stall, no exception from
+        # the read racing the stop's stdout close.
+        await asyncio.wait_for(play_task, timeout=5)
+
+    try:
+        asyncio.run(scenario())
+        assert _wait_reaped(proc)
+        assert proc not in live_processes()
+        assert not _pid_alive(pid)
+    finally:
+        proc.stop()
+
+
 def test_player_stop_current_offloaded_stop_reaps_no_zombie():
     player = Player("wss://fake.invalid", "jwt")
     proc = _blocked_writer("reap-proc")
