@@ -2187,12 +2187,13 @@ class Bot:
             for channel in info.get("channels", []):
                 names[channel.id] = channel.name
         if watcher is not None:
-            for cid in list(watcher.containers):
+            current = watcher._containers_snapshot()
+            for cid in list(current):
                 if cid not in new_map:
                     watcher.remove_container(cid)
                     log.info(f"serve: unwatched container {cid}")
             for cid, comm_id in new_map.items():
-                if cid not in watcher.containers:
+                if cid not in current:
                     primed = watcher.add_container(cid, comm_id)
                     comm_name = (fresh.get(comm_id) or {}).get("name")
                     log.info(
@@ -2307,7 +2308,14 @@ class Bot:
                     # batch or the poll loop itself. dispatch() keeps
                     # its per-message sequential contract for direct
                     # callers; only the loop fans out.
-                    for message in watcher.poll_all():
+                    # poll_all() is synchronous HTTP: run it in a
+                    # worker thread so a slow poll cannot stall the
+                    # loop (dispatch, voice, timers). Cancellation
+                    # abandons the await, never the thread; the
+                    # result is simply discarded, and poll_all()
+                    # has no dispatch side effects of its own.
+                    messages = await asyncio.to_thread(watcher.poll_all)
+                    for message in messages:
                         task = asyncio.ensure_future(_dispatch_capped(message))
                         pending.add(task)
                         task.add_done_callback(_dispatch_done)

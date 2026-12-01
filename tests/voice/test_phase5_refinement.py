@@ -20,6 +20,7 @@ import dataclasses
 import os
 import sys
 import threading
+import time
 import types
 
 import pytest
@@ -53,6 +54,22 @@ BOTID = "dddddddd-8888-4888-8888-888888888888"
 async def _pump(times=8):
     for _ in range(times):
         await asyncio.sleep(0)
+
+
+async def _wait_for(predicate, budget=10.0):
+    """Wait until predicate() holds, in real time.
+
+    Poll cycles now complete in a worker thread, so a fixed
+    number of sleep(0) pumps can spin past before the thread is
+    scheduled on a loaded runner (CI proved a few hundred pumps
+    too few). Waiting on the condition itself is the reliable
+    signal; the bot's FakeClock is not advanced by this wait.
+    """
+    deadline = time.monotonic() + budget
+    while not predicate():
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"condition not met within {budget:.0f}s")
+        await asyncio.sleep(0.002)
 
 
 # --- Framework harness (health tests) ---------------------------------
@@ -114,7 +131,14 @@ def _loop_bot(watcher, clock, **cfg_kwargs):
 
 async def _stop_loop(bot, clock, loop_task):
     bot.running = False
-    clock.advance(60)
+    # Advance while waiting: a loop caught mid-cycle enters a
+    # fresh FakeClock sleep whose deadline a single, already-spent
+    # advance cannot cross.
+    for _ in range(500):
+        if loop_task.done():
+            break
+        clock.advance(60)
+        await asyncio.sleep(0.002)
     await asyncio.wait_for(loop_task, timeout=5)
 
 
@@ -189,9 +213,13 @@ def test_health_reports_poll_failure_and_recovers():
         try:
             # Several poll cycles, every one raising: the failure
             # state accumulates while dispatch sits idle.
+            # Advance only once the loop is parked in its
+            # FakeClock sleep: an advance that lands before the
+            # sleep registers is spent without waking the loop.
             for _ in range(4):
+                await _wait_for(lambda: len(clock._waiters) > 0)
                 clock.advance(5)
-                await _pump(10)
+            await _wait_for(lambda: bot._poll_consecutive_errors >= 2)
             health = bot.health()
             assert health.poll_failing is True
             assert health.poll_consecutive_errors >= 2
@@ -201,13 +229,10 @@ def test_health_reports_poll_failure_and_recovers():
             assert health.dispatch_inflight == 0
             assert health.dispatch_saturated is False
             # The watcher recovers: one good poll clears the streak.
+            await _wait_for(lambda: len(clock._waiters) > 0)
             watcher.failing = False
             clock.advance(5)
-            await _pump(10)
-            await wait_until(
-                lambda: not bot.health().poll_failing,
-                state=lambda: repr(bot.health()),
-            )
+            await _wait_for(lambda: not bot.health().poll_failing)
             health = bot.health()
             assert health.poll_consecutive_errors == 0
             assert health.dispatch_saturated is False
