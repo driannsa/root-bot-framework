@@ -1,11 +1,13 @@
 import array
 import asyncio
+import concurrent.futures
 import contextlib
 import math
 import os
 import struct
 import subprocess
 import sys
+import threading
 import time
 from typing import Any
 
@@ -57,6 +59,27 @@ def pipe_to_pcm_args(seek: float = 0) -> list[str]:
         args += ["-ss", f"{seek:.2f}"]
     args += ["-f", "s16le", "-ar", str(SAMPLE_RATE), "-ac", str(CHANNELS), "pipe:1"]
     return args
+
+
+# The voice layer's stop executor (Std §7 pattern, voice-owned:
+# Player has no Bot reference, so it cannot use Bot._run_sync).
+# Process-scoped and lazy: two workers so a stop submitted while
+# a previous one is still reaping never waits behind it for long.
+# The pool is never shut down; its threads are named
+# "rootbot-voice-stop" and end with the process.
+_STOP_EXECUTOR: concurrent.futures.ThreadPoolExecutor | None = None
+_STOP_EXECUTOR_LOCK = threading.Lock()
+
+
+def _get_stop_executor() -> concurrent.futures.ThreadPoolExecutor:
+    global _STOP_EXECUTOR
+    if _STOP_EXECUTOR is None:
+        with _STOP_EXECUTOR_LOCK:
+            if _STOP_EXECUTOR is None:
+                _STOP_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
+                    max_workers=2, thread_name_prefix="rootbot-voice-stop"
+                )
+    return _STOP_EXECUTOR
 
 
 def scale_pcm(data: bytes, gain: float) -> bytes:
@@ -178,6 +201,12 @@ class Player:
                     data = await anext(iterator)
                 except StopAsyncIteration:
                     break
+                except (OSError, ValueError):
+                    # stop_current() closes the child's stdout to
+                    # unblock a pipe-blocked writer; a read racing
+                    # that close fails instead of returning EOF.
+                    # Both mean the track is over.
+                    break
                 if len(data) < chunk:
                     data = data + b"\x00" * (chunk - len(data))
                 if self.gain != 1.0:
@@ -273,12 +302,35 @@ class Player:
 
     def stop_current(self) -> None:
         self.set_paused(False)
-        for proc in (self.proc, self.feed):
-            if proc:
-                with contextlib.suppress(Exception):
-                    proc.stop()
+        # Snapshot and clear before stopping: a track starting
+        # immediately after this call (skip -> next track) sets
+        # self.proc/self.feed again, and this stop must never
+        # reach the new processes.
+        procs = [proc for proc in (self.proc, self.feed) if proc is not None]
         self.proc = None
         self.feed = None
+        if not procs:
+            return
+
+        def _stop_all() -> None:
+            for proc in procs:
+                with contextlib.suppress(Exception):
+                    proc.stop()
+
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            # No event loop on this thread: blocking here stalls
+            # nobody, and callers may rely on the processes being
+            # reaped when this returns.
+            _stop_all()
+        else:
+            # On the loop: OwnedProcess.stop waits on the child,
+            # and that wait must never run here (a pipe-blocked
+            # child made every skip stall the loop). The stop
+            # itself is Popen-only and thread-safe; it completes
+            # on the voice stop executor.
+            _get_stop_executor().submit(_stop_all)
 
     async def disconnect(self) -> None:
         self.stop_current()

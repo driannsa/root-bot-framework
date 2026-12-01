@@ -184,7 +184,7 @@ def test_single_ffmpeg_construction_site():
                         + ":"
                         + str(text.count("\n", 0, match.start()) + 1)
                     )
-    assert sites == ["src/rootbot/voice/player.py:47"], (
+    assert sites == ["src/rootbot/voice/player.py:49"], (
         "ffmpeg argv must be constructed exactly once, in "
         "pipe_to_pcm_args; found: " + ", ".join(sites)
     )
