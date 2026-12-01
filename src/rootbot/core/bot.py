@@ -2179,11 +2179,14 @@ class Bot:
         self, fetched: list[tuple[Any, Any, list[Channel]]], source: str
     ) -> tuple[dict[str, dict[str, Any]], str]:
         """The loop-thread half of discovery: build the communities
-        map and write the entity cache, in the order discover() has
-        always done it."""
+        map, then write the entity cache. The map is built fully
+        before the first cache write, so a failure mid-apply cannot
+        leave the cache populated for a result that was never
+        applied."""
         communities: dict[str, dict[str, Any]] = {}
         for cid, name, channels in fetched:
             communities[cid] = {"name": name, "channels": channels}
+        for cid, name, channels in fetched:
             self.cache.put_community(Community(id=cid, name=name))
             for channel in channels:
                 self.cache.put_channel(channel)
@@ -2255,7 +2258,7 @@ class Bot:
         """
         try:
             fetched, source = await self._run_sync(self._discover_fetch)
-            if not self.running:
+            if not self.running or self._stop_requested:
                 return
             fresh, _source = self._apply_discovery(fetched, source)
         except Exception as e:

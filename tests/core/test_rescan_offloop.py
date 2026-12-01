@@ -27,11 +27,18 @@ from rootbot.adapters.root.chat import ChatWatcher
 from rootbot.config import BotConfig
 from rootbot.core.bot import Bot
 from rootbot.core.cache import EntityCache
-from rootbot.testing import FakeClock, FakeRootApi, fake_channel, fake_community
+from rootbot.testing import (
+    FakeClock,
+    FakeRootApi,
+    fake_channel,
+    fake_community,
+    fake_voice_member,
+)
 
 CA = "aaaaaaaa-1111-4111-8111-111111111111"
 TA = "aaaaaaaa-5555-4555-8555-555555555555"
 VA = "aaaaaaaa-3333-4333-8333-333333333333"
+USER = "cccccccc-7777-4777-8777-777777777777"
 BOTID = "dddddddd-8888-4888-8888-888888888888"
 
 
@@ -97,6 +104,18 @@ class _RecordingApi(FakeRootApi):
     def list_channels(self, community_id):
         self.fetch_threads.append(threading.get_ident())
         return super().list_channels(community_id)
+
+
+class _PresenceRecordingApi(FakeRootApi):
+    """Presence reads that record the thread they ran on."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.presence_threads: list[int] = []
+
+    def webrtc_presence(self, community_id, container_id):
+        self.presence_threads.append(threading.get_ident())
+        return super().webrtc_presence(community_id, container_id)
 
 
 class _RecordingCache(EntityCache):
@@ -237,6 +256,49 @@ def test_cancelled_rescan_fetch_applies_nothing():
         assert bot.communities == {}
         assert len(bot.cache) == 0
         assert bot.watcher._containers_snapshot() == {}
+
+    asyncio.run(scenario())
+
+
+def test_fetch_channel_reads_off_loop_and_caches():
+    """fetch_channel's list_channels is a synchronous round trip in
+    an async method; it routes through the same wrapper, and the
+    cache write stays on the loop thread."""
+
+    async def scenario():
+        loop_ident = threading.get_ident()
+        api = _fake_api(_RecordingApi)
+        bot = _bot(api)
+        channel = await bot.fetch_channel(CA, TA)
+        assert channel is not None
+        assert channel.id == TA
+        assert api.fetch_threads, "list_channels never ran"
+        assert all(t != loop_ident for t in api.fetch_threads)
+        assert bot.cache.get_channel(TA) == channel
+
+    asyncio.run(scenario())
+
+
+def test_poll_presence_once_reads_presence_off_loop():
+    """The presence loop's webrtc_presence reads route through the
+    same wrapper; the priming/state application stays on the loop."""
+
+    async def scenario():
+        loop_ident = threading.get_ident()
+        api = _fake_api(
+            _PresenceRecordingApi,
+            presence={(CA, VA): [fake_voice_member(USER, VA, CA)]},
+        )
+        bot = _bot(api)
+        bot.self_id = BOTID
+        bot.communities = {
+            CA: {"name": "Alpha", "channels": [fake_channel(VA, "Room-1", 4, CA)]}
+        }
+        events = await bot.poll_presence_once()
+        assert events == []  # the first pass only primes
+        assert (CA, VA, USER) in bot._presence
+        assert api.presence_threads, "presence was never read"
+        assert all(t != loop_ident for t in api.presence_threads)
 
     asyncio.run(scenario())
 
