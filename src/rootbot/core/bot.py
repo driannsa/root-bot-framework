@@ -2187,12 +2187,13 @@ class Bot:
             for channel in info.get("channels", []):
                 names[channel.id] = channel.name
         if watcher is not None:
-            for cid in list(watcher.containers):
+            current = watcher._containers_snapshot()
+            for cid in list(current):
                 if cid not in new_map:
                     watcher.remove_container(cid)
                     log.info(f"serve: unwatched container {cid}")
             for cid, comm_id in new_map.items():
-                if cid not in watcher.containers:
+                if cid not in current:
                     primed = watcher.add_container(cid, comm_id)
                     comm_name = (fresh.get(comm_id) or {}).get("name")
                     log.info(

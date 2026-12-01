@@ -67,9 +67,25 @@ class ChatWatcher:
         return count
 
     def add_container(self, container_id: str, community_id: str) -> int:
+        # Fetch BEFORE the container becomes visible: a threaded
+        # poll_all() must never observe a container whose existing
+        # messages are not yet primed into ``seen``, or it would
+        # dispatch that history as fresh. The insert and the seen
+        # adds land in one lock hold, so visibility and priming are
+        # atomic from poll_all()'s perspective.
+        fetched = self._fetch_for(container_id, community_id)
         with self._lock:
             self.containers[container_id] = community_id
-        return self.prime_container(container_id)
+            for msg in fetched:
+                self.seen.add(msg.id)
+        return len(fetched)
+
+    def _containers_snapshot(self) -> dict[str, str]:
+        """A locked copy of the container map, so Bot.rescan can diff
+        against it without reading ``containers`` unsynchronized
+        while a threaded poll_all() is running."""
+        with self._lock:
+            return dict(self.containers)
 
     def remove_container(self, container_id: str) -> None:
         with self._lock:
