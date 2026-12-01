@@ -42,6 +42,107 @@ for the engineering standard this codebase is reviewed against.
 
 Unofficial project, not affiliated with Root Communications, Inc.
 
+## Install
+
+You need Python 3.11 or newer and git. Voice playback also needs
+ffmpeg on the PATH.
+
+**1. ffmpeg** (only for voice playback):
+
+Windows (PowerShell):
+
+```powershell
+winget install Gyan.FFmpeg
+```
+
+macOS / Linux (bash):
+
+```bash
+sudo apt install ffmpeg
+```
+
+On macOS, `brew install ffmpeg` works too.
+
+**2. Clone and install:**
+
+Windows (PowerShell):
+
+<!-- readme-smoke -->
+```powershell
+git clone https://github.com/driannsa/root-bot-framework
+cd root-bot-framework
+py -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install .
+```
+
+macOS / Linux (bash):
+
+<!-- readme-smoke -->
+```bash
+git clone https://github.com/driannsa/root-bot-framework
+cd root-bot-framework
+python3 -m venv .venv
+source .venv/bin/activate
+pip install .
+```
+
+**3. Check the setup:**
+
+Windows (PowerShell):
+
+<!-- readme-smoke -->
+```powershell
+rootbot doctor
+```
+
+macOS / Linux (bash):
+
+<!-- readme-smoke -->
+```bash
+rootbot doctor
+```
+
+`rootbot doctor` runs the setup checks and then stops. Without a
+token it reports `[RB-E001]` (no token found); that is the
+expected result at this point, not a failure of the install.
+
+**4. Create your first bot:**
+
+Windows (PowerShell):
+
+<!-- readme-smoke -->
+```powershell
+rootbot new mybot
+cd mybot
+```
+
+macOS / Linux (bash):
+
+<!-- readme-smoke -->
+```bash
+rootbot new mybot
+cd mybot
+```
+
+To run it, get a token with the
+[token capture guide](https://driannsa.github.io/root-bot-framework/guide/token-capture),
+set it, and serve the skeleton (stop it with Ctrl+C):
+
+Windows (PowerShell):
+
+```powershell
+$env:ROOT_TOKEN=<redacted>
+rootbot serve bot.py
+```
+
+macOS / Linux (bash):
+
+```bash
+export ROOT_TOKEN=<redacted>
+rootbot serve bot.py
+```
+
 ## Architecture
 
 - `rootbot.core.bot`, `Bot`: the framework core. Owns the client,

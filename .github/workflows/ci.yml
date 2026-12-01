@@ -130,6 +130,58 @@ jobs:
         run: pytest tests/voice/test_urlfetch.py tests/voice/test_prerelease1.py --allow-hosts=127.0.0.1,::1
       - name: Voice fetch-and-pipe tests
         run: pytest tests/voice/test_phase6_voice.py -k "fetch or whitelist" --allow-hosts=127.0.0.1,::1
+  readme-smoke:
+    # Task C part 2: execute the README's marked install blocks
+    # verbatim on Windows, so a README edit that breaks the
+    # install sequence fails CI instead of reaching a new user.
+    # Blocks preceded by <!-- readme-smoke --> in README.md are
+    # fragments of one session, in document order (see
+    # scripts/extract_readme_blocks.py). Token-needing blocks
+    # are never marked; the sequence ends at `rootbot new`.
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run the README install sequence (PowerShell blocks)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # The clone in block 1 must resolve to THIS checkout,
+          # so the smoke tests the branch's code, not main's.
+          $root = $PWD.Path -replace '\\', '/'
+          git config --global url."$root".insteadOf "https://github.com/driannsa/root-bot-framework"
+          python scripts/extract_readme_blocks.py --language powershell --out-dir "$env:RUNNER_TEMP\smoke"
+          $blocks = Get-ChildItem "$env:RUNNER_TEMP\smoke\block-*.ps1" | Sort-Object Name
+          if ($blocks.Count -ne 3) { throw "expected 3 marked PowerShell blocks, got $($blocks.Count)" }
+          # Block 1: clone, venv, pip install .
+          . $blocks[0].FullName
+          if ($LASTEXITCODE -ne 0) { throw "install block failed with exit $LASTEXITCODE" }
+          # Block 2: rootbot doctor, expected to fail with
+          # [RB-E001] (no token on the runner; the token check is
+          # first in the error table, so a missing ffmpeg on the
+          # runner does not mask it).
+          $ErrorActionPreference = "Continue"
+          $doctorOut = . $blocks[1].FullName 2>&1 | Out-String
+          $doctorCode = $LASTEXITCODE
+          $ErrorActionPreference = "Stop"
+          if ($doctorCode -ne 1) { throw "doctor exited $doctorCode, expected 1" }
+          if ($doctorOut -notmatch 'RB-E001') { throw "doctor output lacks RB-E001: $doctorOut" }
+          # Block 3: rootbot new mybot, then lint and type-check
+          # the generated project with pinned tools (a plain
+          # `pip install .` does not install them, so this is a
+          # job step, not a README block).
+          . $blocks[2].FullName
+          if ($LASTEXITCODE -ne 0) { throw "new block failed with exit $LASTEXITCODE" }
+          pip install ruff==0.17.6 mypy==2.4.1
+          ruff check bot.py
+          if ($LASTEXITCODE -ne 0) { throw "ruff check failed on the generated project" }
+          ruff format --check bot.py
+          if ($LASTEXITCODE -ne 0) { throw "ruff format failed on the generated project" }
+          mypy bot.py
+          if ($LASTEXITCODE -ne 0) { throw "mypy failed on the generated project" }
   audit:
     runs-on: ubuntu-latest
     timeout-minutes: 20

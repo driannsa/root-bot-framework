@@ -105,6 +105,11 @@ ever moves up. The standalone suites print their check counts
 because the counts themselves are the contract: a change that
 silently drops a check is a failing change.
 
+README install blocks preceded by `<!-- readme-smoke -->` are
+executed verbatim by the CI readme-smoke job on Windows; keep
+the marked sequence token-free and working as one session, in
+document order.
+
 ## A note on scope
 
 This framework drives a normal user account, so changes are
