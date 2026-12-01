@@ -1,10 +1,11 @@
 """Phase 3 tests: reliability and the Root adapter.
 
 Covers hardening plan T3.1-T3.8 (Standards sections 7, 8, 21, 23).
-Time is controlled with FakeClock everywhere; the only asyncio.sleep
-calls here are sleep(0) yields that let woken tasks run, exactly as
-the plan prescribes. Fake tokens are built by concatenation so no
-credential-shaped literal appears in the file.
+Time is controlled with FakeClock everywhere; asyncio.sleep
+calls are sleep(0) yields that let woken tasks run, plus
+real-time predicate waits where a worker thread must run.
+Fake tokens are built by concatenation so no credential-shaped
+literal appears in the file.
 """
 
 import asyncio
@@ -13,6 +14,7 @@ import json
 import logging
 import os
 import sys
+import time
 import types
 import urllib.error
 
@@ -51,6 +53,22 @@ FAKE_TOKEN = "tok" + "-phase3-" + "fixture"
 async def _pump(times=6):
     for _ in range(times):
         await asyncio.sleep(0)
+
+
+async def _wait_for(predicate, budget=10.0):
+    """Wait until predicate() holds, in real time.
+
+    Poll cycles now complete in a worker thread, so a fixed
+    number of sleep(0) pumps can spin past before the thread is
+    scheduled on a loaded runner (CI proved a few hundred pumps
+    too few). Waiting on the condition itself is the reliable
+    signal; the bot's FakeClock is not advanced by this wait.
+    """
+    deadline = time.monotonic() + budget
+    while not predicate():
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"condition not met within {budget:.0f}s")
+        await asyncio.sleep(0.002)
 
 
 def _wired(clock, **cfg_kwargs):
@@ -135,15 +153,17 @@ def test_start_polls_on_fake_clock_and_stops_cleanly():
         assert bot.health().last_poll_age is None
         assert bot.health().healthy is False
         task = asyncio.ensure_future(bot.start())
-        # poll_all() now completes in a worker thread, so pump
-        # generously: the yields must span the thread's return.
-        await _pump(200)
+        await _wait_for(lambda: bot._last_poll_at is not None)
         assert bot.running is True
         health = bot.health()
         assert health.last_poll_age == 0.0
         assert health.healthy is True
+        # Advance only once the loop is parked in its FakeClock
+        # sleep: an advance that lands before the sleep registers
+        # is spent without waking the loop.
+        await _wait_for(lambda: len(clock._waiters) > 0)
         clock.advance(2)
-        await _pump(200)
+        await _wait_for(lambda: bot._last_poll_at == 1002.0)
         assert bot._last_poll_at == 1002.0
         bot.stop()
         await asyncio.wait_for(task, timeout=5)

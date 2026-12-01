@@ -14,6 +14,7 @@ import asyncio
 import os
 import shutil
 import sys
+import time
 import types
 
 import pytest
@@ -44,6 +45,37 @@ BOTID = "dddddddd-8888-4888-8888-888888888888"
 async def _pump(times=8):
     for _ in range(times):
         await asyncio.sleep(0)
+
+
+async def _wait_for(predicate, budget=10.0):
+    """Wait until predicate() holds, in real time.
+
+    Poll cycles now complete in a worker thread, so a fixed
+    number of sleep(0) pumps can spin past before the thread is
+    scheduled on a loaded runner (CI proved a few hundred pumps
+    too few). Waiting on the condition itself is the reliable
+    signal; the bot's FakeClock is not advanced by this wait.
+    """
+    deadline = time.monotonic() + budget
+    while not predicate():
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"condition not met within {budget:.0f}s")
+        await asyncio.sleep(0.002)
+
+
+async def _stop_loop(loop_task, clock):
+    """Stop the poll loop, advancing the clock while waiting.
+
+    A loop caught mid-cycle enters a fresh FakeClock sleep whose
+    deadline a single, already-spent advance cannot cross, so
+    advance repeatedly until the task finishes.
+    """
+    for _ in range(500):
+        if loop_task.done():
+            break
+        clock.advance(5)
+        await asyncio.sleep(0.002)
+    await asyncio.wait_for(loop_task, timeout=5)
 
 
 class _ScriptedWatcher:
@@ -126,29 +158,31 @@ def test_wait_for_one_user_does_not_stall_another_user():
         bot.running = True
         loop_task = asyncio.ensure_future(bot._poll_loop())
         try:
-            # poll_all() now completes in a worker thread, so pump
-            # generously: the yields must span the thread's return.
-            await _pump(200)
             # Batch 1 dispatched: A's handler is parked in ask().
+            await _wait_for(lambda: len(bot._waiters) == 1)
             assert done == []
             assert len(bot._waiters) == 1
+            # Advance only once the loop is parked in its
+            # FakeClock sleep: an advance that lands before the
+            # sleep registers is spent without waking the loop.
+            await _wait_for(lambda: len(clock._waiters) > 0)
             clock.advance(5)
-            await _pump(200)
+            await _wait_for(lambda: done == [("b", USER_B)])
             # Batch 2: B's command ran to completion while A is
             # still waiting. On the pre-fix loop (dispatch awaited
             # inline) B could not run until A's ask resolved.
             assert done == [("b", USER_B)]
             assert len(bot._waiters) == 1
+            await _wait_for(lambda: len(clock._waiters) > 0)
             clock.advance(5)
-            await _pump(200)
+            await _wait_for(lambda: len(done) == 2 and bot._waiters == [])
             # Batch 3: A's answer resolves the waiter; A's handler
             # completes after B's, with the right payload.
             assert done == [("b", USER_B), ("a", "the answer")]
             assert bot._waiters == []
         finally:
             bot.running = False
-            clock.advance(5)
-            await asyncio.wait_for(loop_task, timeout=5)
+            await _stop_loop(loop_task, clock)
 
     asyncio.run(scenario())
 
@@ -164,14 +198,13 @@ def test_poll_loop_shutdown_drains_a_blocked_dispatch():
 
         bot.running = True
         loop_task = asyncio.ensure_future(bot._poll_loop())
-        await _pump(200)
+        await _wait_for(lambda: len(bot._waiters) == 1)
         assert len(bot._waiters) == 1
         # Stop the loop while the handler is still parked: the
         # in-flight dispatch is cancelled and its waiter removed,
         # so nothing outlives the loop.
         bot.running = False
-        clock.advance(5)
-        await asyncio.wait_for(loop_task, timeout=5)
+        await _stop_loop(loop_task, clock)
         assert bot._waiters == []
 
     asyncio.run(scenario())
