@@ -1,5 +1,7 @@
 import asyncio
+import concurrent.futures
 import contextlib
+import functools
 import importlib
 import inspect
 import signal
@@ -401,6 +403,9 @@ class Bot:
         self._dispatch_waiting = 0
         self._send_queue: asyncio.Queue[tuple[str, str]] | None = None
         self._send_dropped = 0
+        # The dedicated pool behind _run_sync (Std §7): created
+        # lazily on first use, shut down at the end of start().
+        self._sync_executor: concurrent.futures.ThreadPoolExecutor | None = None
         # Plugin system (Std §4): one record per loaded or failed
         # plugin; a scope stack naming the plugin whose setup is
         # currently running, so registrations made during setup are
@@ -2299,6 +2304,29 @@ class Bot:
         self._presence_primed = True
         return events
 
+    def _get_sync_executor(self) -> concurrent.futures.ThreadPoolExecutor:
+        """The Bot's dedicated _run_sync pool, created on first use.
+
+        Only ever called from the event-loop thread (from async
+        code), so the lazy creation needs no lock.
+        """
+        if self._sync_executor is None:
+            self._sync_executor = concurrent.futures.ThreadPoolExecutor(
+                max_workers=4, thread_name_prefix="rootbot-sync"
+            )
+        return self._sync_executor
+
+    def _shutdown_sync_executor(self) -> None:
+        """Shut the _run_sync pool down (idempotent).
+
+        wait=False: in-flight sync calls are abandoned, matching
+        _run_sync's cancellation semantics; their threads exit when
+        the underlying call eventually returns or times out.
+        """
+        if self._sync_executor is not None:
+            self._sync_executor.shutdown(wait=False)
+            self._sync_executor = None
+
     async def _run_sync(self, fn: Callable[..., T], /, *args: Any, **kwargs: Any) -> T:
         """Run one blocking synchronous call in a worker thread.
 
@@ -2309,8 +2337,21 @@ class Bot:
         so the loop thread never waits on the network. Cancellation
         abandons the await, never the thread; the caller decides
         whether a late result is still wanted.
+
+        The work runs on the Bot's own small pool
+        (ThreadPoolExecutor, max_workers=4, threads named
+        "rootbot-sync"), not asyncio's shared default pool: one
+        Root API call can occupy its worker for ~100 s (a 30 s
+        request timeout across 3 attempts, with the retry backoff
+        slept in the worker), so a run of hung calls must not be
+        able to starve the default pool's other tenants (the poll
+        offload, stream reads, the hosting app's own to_thread
+        work). The pool is shut down when start() returns.
         """
-        return await asyncio.to_thread(fn, *args, **kwargs)
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(
+            self._get_sync_executor(), functools.partial(fn, *args, **kwargs)
+        )
 
     async def _sleep(self, seconds: float) -> None:
         """Sleep on the bot's clock, returning early once stop() is called."""
@@ -2559,6 +2600,7 @@ class Bot:
                 if callable(close):
                     close()
             await self.emit("on_shutdown", self)
+            self._shutdown_sync_executor()
 
     def stop(self) -> None:
         self.running = False
