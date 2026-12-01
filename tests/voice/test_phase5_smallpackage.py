@@ -14,6 +14,7 @@ Everything runs on fakes; no network, no live Root, no Lavalink.
 import asyncio
 import os
 import sys
+import time
 import types
 
 import pytest
@@ -150,13 +151,88 @@ def test_dispatch_cap_bounds_inflight_and_loses_nothing():
             # After the flood drains, the next poll batch — another
             # user's command — is still processed.
             clock.advance(5)
-            await _pump(20)
+            await _pump(200)
             assert "pong" in _replies(bot)
             assert bot._waiters == []
         finally:
             bot.running = False
             clock.advance(5)
             await asyncio.wait_for(loop_task, timeout=5)
+
+    asyncio.run(scenario())
+
+
+class _BlockingWatcher:
+    """poll_all() blocks the calling thread for ~0.3 s, the way a
+    slow synchronous HTTP poll blocks whatever thread runs it."""
+
+    def __init__(self):
+        self.sent = []
+        self.poll_calls = 0
+
+    def poll_all(self):
+        self.poll_calls += 1
+        time.sleep(0.3)
+        return []
+
+    def send(self, container_id, text):
+        self.sent.append((container_id, text))
+        return "sent-1"
+
+
+def test_blocking_poll_does_not_stall_the_event_loop():
+    """Regression: _poll_loop must offload poll_all() to a worker
+    thread. A synchronous 0.3 s poll on the loop thread would freeze
+    every other task for its whole duration; the ticker's largest
+    gap between ticks must stay far below the block (generous bound,
+    well above scheduler jitter), and poll cycles must still
+    complete (``_last_poll_at`` set, no poll errors)."""
+
+    async def scenario():
+        clock = FakeClock()
+        bot = _loop_bot([], clock)
+        bot.watcher = _BlockingWatcher()
+        ticks = []
+
+        async def ticker():
+            while True:
+                ticks.append(time.monotonic())
+                await asyncio.sleep(0.02)
+
+        bot.running = True
+        ticker_task = asyncio.ensure_future(ticker())
+        try:
+            # Let the ticker record ticks before the first poll
+            # starts, so a loop stall shows up as a gap between
+            # ticks, not just a late first tick.
+            await _pump(3)
+            assert ticks
+            loop_task = asyncio.ensure_future(bot._poll_loop())
+            try:
+                # Real-time window covering the first 0.3 s poll.
+                await asyncio.sleep(0.4)
+                assert bot.watcher.poll_calls >= 1
+                assert bot._last_poll_at is not None
+                assert bot._poll_consecutive_errors == 0
+                # A second cycle still completes after the clock
+                # advances past the poll interval.
+                clock.advance(5)
+                await asyncio.sleep(0.4)
+                assert bot.watcher.poll_calls >= 2
+                assert bot._poll_consecutive_errors == 0
+            finally:
+                bot.running = False
+                clock.advance(5)
+                await asyncio.wait_for(loop_task, timeout=5)
+        finally:
+            ticker_task.cancel()
+            await asyncio.gather(ticker_task, return_exceptions=True)
+        gaps = [later - earlier for earlier, later in zip(ticks, ticks[1:])]
+        assert gaps, "ticker never ticked during the blocking poll"
+        assert max(gaps) < 0.2, (
+            f"event loop stalled during a blocking poll: "
+            f"max ticker gap {max(gaps):.3f}s over {len(gaps)} gaps"
+        )
 
     asyncio.run(scenario())
 

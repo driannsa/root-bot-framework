@@ -191,7 +191,9 @@ def test_health_reports_poll_failure_and_recovers():
             # state accumulates while dispatch sits idle.
             for _ in range(4):
                 clock.advance(5)
-                await _pump(10)
+                # poll_all() now completes in a worker thread:
+                # pump generously so each cycle's error lands.
+                await _pump(100)
             health = bot.health()
             assert health.poll_failing is True
             assert health.poll_consecutive_errors >= 2
@@ -203,7 +205,7 @@ def test_health_reports_poll_failure_and_recovers():
             # The watcher recovers: one good poll clears the streak.
             watcher.failing = False
             clock.advance(5)
-            await _pump(10)
+            await _pump(100)
             await wait_until(
                 lambda: not bot.health().poll_failing,
                 state=lambda: repr(bot.health()),

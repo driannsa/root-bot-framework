@@ -126,19 +126,21 @@ def test_wait_for_one_user_does_not_stall_another_user():
         bot.running = True
         loop_task = asyncio.ensure_future(bot._poll_loop())
         try:
-            await _pump()
+            # poll_all() now completes in a worker thread, so pump
+            # generously: the yields must span the thread's return.
+            await _pump(200)
             # Batch 1 dispatched: A's handler is parked in ask().
             assert done == []
             assert len(bot._waiters) == 1
             clock.advance(5)
-            await _pump()
+            await _pump(200)
             # Batch 2: B's command ran to completion while A is
             # still waiting. On the pre-fix loop (dispatch awaited
             # inline) B could not run until A's ask resolved.
             assert done == [("b", USER_B)]
             assert len(bot._waiters) == 1
             clock.advance(5)
-            await _pump()
+            await _pump(200)
             # Batch 3: A's answer resolves the waiter; A's handler
             # completes after B's, with the right payload.
             assert done == [("b", USER_B), ("a", "the answer")]
@@ -162,7 +164,7 @@ def test_poll_loop_shutdown_drains_a_blocked_dispatch():
 
         bot.running = True
         loop_task = asyncio.ensure_future(bot._poll_loop())
-        await _pump()
+        await _pump(200)
         assert len(bot._waiters) == 1
         # Stop the loop while the handler is still parked: the
         # in-flight dispatch is cancelled and its waiter removed,

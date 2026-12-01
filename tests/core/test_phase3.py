@@ -135,13 +135,15 @@ def test_start_polls_on_fake_clock_and_stops_cleanly():
         assert bot.health().last_poll_age is None
         assert bot.health().healthy is False
         task = asyncio.ensure_future(bot.start())
-        await _pump()
+        # poll_all() now completes in a worker thread, so pump
+        # generously: the yields must span the thread's return.
+        await _pump(200)
         assert bot.running is True
         health = bot.health()
         assert health.last_poll_age == 0.0
         assert health.healthy is True
         clock.advance(2)
-        await _pump()
+        await _pump(200)
         assert bot._last_poll_at == 1002.0
         bot.stop()
         await asyncio.wait_for(task, timeout=5)
