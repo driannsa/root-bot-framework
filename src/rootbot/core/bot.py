@@ -6,7 +6,7 @@ import signal
 import sys
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
-from typing import Any, cast, overload
+from typing import Any, TypeVar, cast, overload
 
 from rootbot.adapters.root.chat import ChatWatcher
 from rootbot.adapters.root.client import RootApi
@@ -70,6 +70,7 @@ EVENTS = (
 
 HandlerFn = Callable[["Context"], Awaitable[Any]]
 HookFn = Callable[["Context"], Awaitable[Any]]
+T = TypeVar("T")
 # A caller-permission predicate for one command (T4.1): True lets
 # the call through. ``ctx.is_owner`` is the common building block.
 PermissionCheck = Callable[["Context"], bool]
@@ -1812,7 +1813,10 @@ class Bot:
             if watcher is None:
                 continue
             try:
-                watcher.send(container_id, chunk)
+                # send_message is a synchronous HTTP round trip:
+                # off the loop, awaited per chunk, so queued sends
+                # keep their order.
+                await self._run_sync(watcher.send, container_id, chunk)
             except Exception as e:
                 log.info(f"serve: send error: {e!r}")
 
@@ -1842,7 +1846,7 @@ class Bot:
         if self._api is None:
             return None
         try:
-            channels = self.api.list_channels(community_id)
+            channels = await self._run_sync(self.api.list_channels, community_id)
         except Exception as e:
             log.info(f"serve: channel lookup error: {e!r}")
             return None
@@ -2113,7 +2117,19 @@ class Bot:
         self._dispatch_plugin = None
         return True
 
-    def discover(self) -> tuple[dict[str, dict[str, Any]], str]:
+    def _discover_fetch(
+        self,
+    ) -> tuple[list[tuple[Any, Any, list[Channel]]], str]:
+        """The network half of discovery: every Root API read, and
+        nothing else (worker-thread safe).
+
+        No cache writes and no bot state: EntityCache is not
+        thread-safe, so a fetched snapshot is applied on the event
+        loop by :meth:`_apply_discovery`. This method only reads
+        ``self.api`` (safe for concurrent use: per-call state is
+        local and no instance field mutates per call) and
+        ``self.config`` (immutable at runtime).
+        """
         found: list[Any] = []
         try:
             found = self.api.list_communities()
@@ -2138,7 +2154,7 @@ class Bot:
                     entries.append((entry.get("id"), entry.get("name")))
                 else:
                     entries.append((entry, None))
-        communities: dict[str, dict[str, Any]] = {}
+        fetched: list[tuple[Any, Any, list[Channel]]] = []
         for cid, name in entries:
             if not cid:
                 continue
@@ -2147,10 +2163,30 @@ class Bot:
             except Exception as e:
                 log.info(f"serve: GetExtended error: {e!r}")
                 channels = []
-            channels = [
-                Channel.from_dict(c) if isinstance(c, dict) else c for c in channels
-            ]
+            fetched.append(
+                (
+                    cid,
+                    name,
+                    [
+                        Channel.from_dict(c) if isinstance(c, dict) else c
+                        for c in channels
+                    ],
+                )
+            )
+        return fetched, source
+
+    def _apply_discovery(
+        self, fetched: list[tuple[Any, Any, list[Channel]]], source: str
+    ) -> tuple[dict[str, dict[str, Any]], str]:
+        """The loop-thread half of discovery: build the communities
+        map, then write the entity cache. The map is built fully
+        before the first cache write, so a failure mid-apply cannot
+        leave the cache populated for a result that was never
+        applied."""
+        communities: dict[str, dict[str, Any]] = {}
+        for cid, name, channels in fetched:
             communities[cid] = {"name": name, "channels": channels}
+        for cid, name, channels in fetched:
             self.cache.put_community(Community(id=cid, name=name))
             for channel in channels:
                 self.cache.put_channel(channel)
@@ -2165,6 +2201,10 @@ class Bot:
                 )
         return communities, source
 
+    def discover(self) -> tuple[dict[str, dict[str, Any]], str]:
+        fetched, source = self._discover_fetch()
+        return self._apply_discovery(fetched, source)
+
     def container_map(self) -> dict[str, str]:
         mapping = {}
         for cid, info in self.communities.items():
@@ -2174,12 +2214,17 @@ class Bot:
         return mapping
 
     def rescan(self) -> None:
-        watcher = self.watcher
         try:
             fresh, _source = self.discover()
         except Exception as e:
             log.info(f"serve: rescan error: {e!r}")
             return
+        self._apply_rescan(fresh)
+
+    def _apply_rescan(self, fresh: dict[str, dict[str, Any]]) -> None:
+        """Apply one discovery result on the loop thread: swap the
+        communities map and diff the watcher's containers."""
+        watcher = self.watcher
         self.communities = fresh
         new_map = self.container_map()
         names = {}
@@ -2201,6 +2246,26 @@ class Bot:
                         f"[{comm_name}] primed {primed}"
                     )
 
+    async def _rescan_once(self) -> None:
+        """One rescan with the discovery fetch off the event loop.
+
+        The fetch runs in a worker thread; the snapshot is applied
+        here, on the loop, only if the bot is still running when it
+        lands. If the loop task is cancelled mid-fetch, the await
+        raises and nothing is applied — the thread may finish in
+        the background, but its result is discarded, never applied
+        late (the poll loop's discard reasoning, for discovery).
+        """
+        try:
+            fetched, source = await self._run_sync(self._discover_fetch)
+            if not self.running or self._stop_requested:
+                return
+            fresh, _source = self._apply_discovery(fetched, source)
+        except Exception as e:
+            log.info(f"serve: rescan error: {e!r}")
+            return
+        self._apply_rescan(fresh)
+
     async def poll_presence_once(self) -> list[tuple[str, Any]]:
         events: list[tuple[str, Any]] = []
         primed = self._presence_primed
@@ -2210,7 +2275,9 @@ class Bot:
                 if channel.type != 4:
                     continue
                 try:
-                    members = self.api.webrtc_presence(cid, channel.id)
+                    members = await self._run_sync(
+                        self.api.webrtc_presence, cid, channel.id
+                    )
                 except Exception as e:
                     log.info(f"serve: presence error: {channel.id}: {e!r}")
                     continue
@@ -2231,6 +2298,19 @@ class Bot:
         self._presence = current
         self._presence_primed = True
         return events
+
+    async def _run_sync(self, fn: Callable[..., T], /, *args: Any, **kwargs: Any) -> T:
+        """Run one blocking synchronous call in a worker thread.
+
+        The single off-loop boundary for the framework's synchronous
+        Root API calls (the poll loop's poll_all() offload,
+        generalised): every call convicted of stalling the event
+        loop in a synchronous HTTP round trip routes through here,
+        so the loop thread never waits on the network. Cancellation
+        abandons the await, never the thread; the caller decides
+        whether a late result is still wanted.
+        """
+        return await asyncio.to_thread(fn, *args, **kwargs)
 
     async def _sleep(self, seconds: float) -> None:
         """Sleep on the bot's clock, returning early once stop() is called."""
@@ -2341,7 +2421,7 @@ class Bot:
         while self.running:
             await self._sleep(self.config.rescan_seconds)
             if self.running:
-                self.rescan()
+                await self._rescan_once()
 
     async def _presence_loop(self) -> None:
         while self.running:

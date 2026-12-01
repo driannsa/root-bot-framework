@@ -738,7 +738,9 @@ class VoiceConnection:
 
     async def members(self) -> list[VoiceMember]:
         """The members currently in this connection's channel."""
-        return self._bot._voice_members(self.community_id, self.channel_id)
+        return await self._bot._run_sync(
+            self._bot._voice_members, self.community_id, self.channel_id
+        )
 
     async def leave(self) -> None:
         """Stop playback and leave the voice channel.
@@ -903,7 +905,9 @@ class VoiceFacade:
 
     async def members(self, community_id: str, channel_id: str) -> list[VoiceMember]:
         """The members currently in a voice channel."""
-        return self._bot._voice_members(community_id, channel_id)
+        return await self._bot._run_sync(
+            self._bot._voice_members, community_id, channel_id
+        )
 
     async def find_member(self, community_id: str, user_id: str) -> VoiceMember | None:
         """Find a user in a community's voice channels.
@@ -934,7 +938,9 @@ class VoiceFacade:
             voice_channels = voice_channels[:MAX_VOICE_CHANNEL_SCAN]
         for channel in voice_channels:
             try:
-                members = self._bot._voice_members(community_id, channel.id)
+                members = await self._bot._run_sync(
+                    self._bot._voice_members, community_id, channel.id
+                )
             except Exception as e:
                 log.info(
                     f"serve: find_member presence read for channel "
@@ -1293,7 +1299,9 @@ class PluginContext:
                         f"only the first chunk was applied"
                     )
                 try:
-                    watcher.edit(container_id, message_id, chunks[0])
+                    await self._bot._run_sync(
+                        watcher.edit, container_id, message_id, chunks[0]
+                    )
                     result = True
                 except Exception as e:
                     self.logger.warning(
@@ -1341,7 +1349,7 @@ class PluginContext:
             )
             return []
         own_id = self.self_id
-        fetched = watcher.fetch(container_id, limit)
+        fetched = await self._bot._run_sync(watcher.fetch, container_id, limit)
         own: list[Message] = []
         for raw in fetched:
             message = raw if isinstance(raw, Message) else Message.from_dict(raw)
@@ -1390,7 +1398,9 @@ class PluginContext:
             )
             return False
         try:
-            return bool(watcher.pin(container_id, message_id))
+            return bool(
+                await self._bot._run_sync(watcher.pin, container_id, message_id)
+            )
         except Exception as e:
             self.logger.warning(
                 f"plugin {self.name}: pin of message {message_id} failed: {e!r}"
