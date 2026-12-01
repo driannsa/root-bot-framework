@@ -17,6 +17,7 @@ and providers return it directly.
 """
 
 import asyncio
+import contextlib
 import shutil
 import subprocess
 from collections.abc import AsyncIterator, Callable
@@ -281,9 +282,22 @@ class OwnedProcess:
         """Clear the child if it already exited; never blocks."""
         return self.poll()
 
-    def stop(self, grace: float = 2.0) -> int | None:
-        """Terminate the child (kill after ``grace``) and reap it."""
+    def stop(self, grace: float = 0.2) -> int | None:
+        """Terminate the child (kill after ``grace``) and reap it.
+
+        The child's stdout is closed before ``terminate()``: a
+        child blocked writing to a full pipe does not act on
+        SIGTERM until the write fails, and closing the parent's
+        read end is what fails it (a pipe-blocked ffmpeg otherwise
+        sits out the whole grace). The grace is short because the
+        streams stopped here are throwaway audio: a hard kill
+        after it loses nothing.
+        """
         if self._proc.poll() is None:
+            stdout = self._proc.stdout
+            if stdout is not None:
+                with contextlib.suppress(Exception):
+                    stdout.close()
             self._proc.terminate()
             try:
                 self._proc.wait(timeout=grace)
